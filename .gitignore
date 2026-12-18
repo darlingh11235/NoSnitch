@@ -1,0 +1,26 @@
+# Swift Package Manager & Xcode
+.build/
+.swiftpm/
+Packages/
+xcuserdata/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+
+# Packaged App Output
+dist/
+*.app/
+*.dmg
+*.pkg
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Local SQLite & Logs
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log
