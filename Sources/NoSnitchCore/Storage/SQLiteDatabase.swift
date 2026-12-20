@@ -483,6 +483,7 @@ public actor SQLiteDatabase {
     ) async throws -> [AppPermissionSummary] {
         let tccRecords = try fetchTCCRecords(scope: nil)
         let usageStats = try fetchUsageStatsByBundle()
+        let observedByBundle = try fetchObservedCategoriesByBundle()
 
         var groupedRecords: [String: [TCCRecord]] = [:]
         for rec in tccRecords {
@@ -500,7 +501,7 @@ public actor SQLiteDatabase {
             }
 
             let recs = groupedRecords[client] ?? []
-            let entries = recs.map { rec in
+            var entries = recs.map { rec in
                 AppPermissionEntry(
                     category: rec.category,
                     rawService: rec.service,
@@ -509,7 +510,25 @@ public actor SQLiteDatabase {
                     lastModified: rec.lastModified,
                     indirectObject: rec.indirectObjectIdentifier
                 )
-            }.sorted { lhs, rhs in
+            }
+
+            let existingCategories = Set(entries.map(\.category))
+            let observedList = (observedByBundle[client] ?? []) + (identity.bundleID != client ? (observedByBundle[identity.bundleID] ?? []) : [])
+            var addedObserved = Set<PermissionCategory>()
+            for obs in observedList where !existingCategories.contains(obs.category) && addedObserved.insert(obs.category).inserted {
+                entries.append(
+                    AppPermissionEntry(
+                        category: obs.category,
+                        rawService: obs.rawService,
+                        scope: .user,
+                        authValue: obs.wasDenied ? .denied : .allowed,
+                        lastModified: obs.lastTimestamp,
+                        indirectObject: "LIVE_OBSERVED"
+                    )
+                )
+            }
+
+            entries.sort { lhs, rhs in
                 if lhs.authValue.isGranted != rhs.authValue.isGranted {
                     return lhs.authValue.isGranted
                 }
@@ -578,6 +597,46 @@ public actor SQLiteDatabase {
             stats[bundle] = (Date(timeIntervalSince1970: maxTs), count)
         }
         return stats
+    }
+
+    private struct ObservedCategoryUsage {
+        let category: PermissionCategory
+        let rawService: String
+        let wasDenied: Bool
+        let lastTimestamp: Date
+    }
+
+    private func fetchObservedCategoriesByBundle() throws -> [String: [ObservedCategoryUsage]] {
+        guard let db else { return [:] }
+        let sql = """
+            SELECT app_bundle_id, category, MAX(raw_service), MAX(CASE WHEN outcome != 'denied' THEN 1 ELSE 0 END), MAX(timestamp)
+            FROM events
+            GROUP BY app_bundle_id, category;
+            """
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
+            throw DatabaseError.prepareFailed(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(stmt) }
+
+        var map: [String: [ObservedCategoryUsage]] = [:]
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            let bundle = colText(stmt, 0)
+            let catRaw = colText(stmt, 1)
+            let rawSvc = colText(stmt, 2)
+            let allowedAny = sqlite3_column_int(stmt, 3) > 0
+            let maxTs = sqlite3_column_double(stmt, 4)
+            let category = PermissionCategory(rawValue: catRaw) ?? PermissionCategory.fromTCCService(rawSvc)
+            map[bundle, default: []].append(
+                ObservedCategoryUsage(
+                    category: category,
+                    rawService: rawSvc,
+                    wasDenied: !allowedAny,
+                    lastTimestamp: Date(timeIntervalSince1970: maxTs)
+                )
+            )
+        }
+        return map
     }
 
     // MARK: - Maintenance & Stats

@@ -8,7 +8,6 @@ extension Notification.Name {
 
 final class NoSnitchAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Stay out of the Dock when running as a menu bar utility; main audit window still activates cleanly.
         NSApp.setActivationPolicy(.accessory)
 
         if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
@@ -59,14 +58,14 @@ private struct MenuBarStatusLabel: View {
                 didHandleInitialOpen = true
                 if !CommandLine.arguments.contains("--background") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        openWindow(id: "main")
+                        openWindow(id: "audit")
                         NSApplication.shared.activate(ignoringOtherApps: true)
                     }
                 }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .noSnitchOpenMainWindow)) { _ in
-            openWindow(id: "main")
+            openWindow(id: "audit")
             NSApplication.shared.activate(ignoringOtherApps: true)
         }
     }
@@ -85,9 +84,9 @@ struct NoSnitchApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("No Snitch", id: "main") {
+        Window("No Snitch", id: "audit") {
             MainWindowView(appState: appState)
         }
-        .defaultSize(width: 1120, height: 720)
+        .defaultSize(width: 1180, height: 760)
     }
 }

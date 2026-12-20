@@ -2,14 +2,14 @@ import AppKit
 import NoSnitchCore
 import SwiftUI
 
-// MARK: - Semantic Color Palette
+// MARK: - Semantic Precision Accent Palette
 
 extension Color {
-    static let nsAmber = Color(red: 0.96, green: 0.62, blue: 0.14)
-    static let nsEmerald = Color(red: 0.12, green: 0.82, blue: 0.58)
-    static let nsCyan = Color(red: 0.10, green: 0.74, blue: 0.95)
-    static let nsViolet = Color(red: 0.55, green: 0.38, blue: 0.98)
-    static let nsCrimson = Color(red: 0.95, green: 0.28, blue: 0.38)
+    static let nsAmber = Color(red: 0.94, green: 0.58, blue: 0.10)
+    static let nsEmerald = Color(red: 0.08, green: 0.72, blue: 0.48)
+    static let nsCyan = Color(red: 0.06, green: 0.60, blue: 0.88)
+    static let nsViolet = Color(red: 0.49, green: 0.34, blue: 0.92)
+    static let nsCrimson = Color(red: 0.90, green: 0.24, blue: 0.34)
 }
 
 extension PermissionCategory {
@@ -72,9 +72,9 @@ extension AppPermissionSummary {
 
         var label: String {
             switch self {
-            case .high: return "高敏感授权"
-            case .moderate: return "常规授权"
-            case .minimal: return "仅基础/无授权"
+            case .high: return "高敏权限"
+            case .moderate: return "常规权限"
+            case .minimal: return "低风险"
             }
         }
 
@@ -98,233 +98,104 @@ extension AppPermissionSummary {
     }
 }
 
-// MARK: - Native macOS 26 Translucent Window Vibrancy & Liquid Glass System
+// MARK: - Content Layer: Neutral Architectural Surface Card
+// Follows Apple WWDC25 Liquid Glass HIG: content surfaces are crisp, neutral, and untinted
+// (never drenched in pastel colors and never stacking glass-on-glass), while floating bars use untinted Liquid Glass.
 
-/// 100% transparent-base chromatic aura (zero opaque fill) layered over native macOS behind-window translucency.
-struct TranslucentAmbientAura: View {
-    var hasActiveSensors: Bool = false
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Color.clear
-
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                (hasActiveSensors ? Color.nsAmber : Color.nsCyan).opacity(0.11),
-                                .clear,
-                            ],
-                            center: .center,
-                            startRadius: 8,
-                            endRadius: max(260, geo.size.width * 0.42)
-                        )
-                    )
-                    .frame(width: geo.size.width * 0.72, height: geo.size.width * 0.72)
-                    .offset(x: -geo.size.width * 0.22, y: -geo.size.height * 0.28)
-
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color.nsViolet.opacity(0.09),
-                                .clear,
-                            ],
-                            center: .center,
-                            startRadius: 8,
-                            endRadius: max(260, geo.size.width * 0.44)
-                        )
-                    )
-                    .frame(width: geo.size.width * 0.76, height: geo.size.width * 0.76)
-                    .offset(x: geo.size.width * 0.28, y: geo.size.height * 0.28)
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.6), value: hasActiveSensors)
-    }
-}
-
-enum LiquidGlassProminence {
-    /// Stronger optical refraction & frosting for floating navigation bars, drawers, and active alert banners.
-    case regular
-    /// High-transmittance clear Liquid Glass for scrollable content cards, letting desktop translucency & underlying light shine through.
-    case clear
-}
-
-/// Pure native macOS 26 `.glassEffect` container card with optional interactive squish & specular selection rim.
-struct GlassBentoCard<Content: View>: View {
-    var cornerRadius: CGFloat = 18
+struct SurfaceCard<Content: View>: View {
+    var cornerRadius: CGFloat = 14
     var padding: CGFloat = 16
-    var prominence: LiquidGlassProminence = .clear
-    var tint: Color? = nil
-    var interactive: Bool = false
+    var accentBorder: Color? = nil
     var isSelected: Bool = false
+    var isHovered: Bool = false
     @ViewBuilder var content: () -> Content
-
-    private var configuredGlass: Glass {
-        let base: Glass = (prominence == .regular) ? .regular : .clear
-        let tinted: Glass = if let tint {
-            base.tint(tint.opacity(prominence == .regular ? 0.22 : 0.16))
-        } else {
-            base
-        }
-        return interactive ? tinted.interactive(true) : tinted
-    }
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content()
             .padding(padding)
-            .glassEffect(configuredGlass, in: shape)
-            .overlay(
-                shape.strokeBorder(
-                    isSelected
-                        ? (tint ?? Color.accentColor).opacity(0.75)
-                        : Color.white.opacity(0.10),
-                    lineWidth: isSelected ? 1.5 : 0.6
+            .background {
+                shape.fill(
+                    colorScheme == .dark
+                        ? Color.white.opacity(isSelected ? 0.085 : (isHovered ? 0.065 : 0.045))
+                        : Color(nsColor: .controlBackgroundColor).opacity(isSelected ? 0.96 : 0.86)
                 )
-            )
-    }
-}
-
-/// Fluid morphing Liquid Glass segmented switcher using `GlassEffectContainer` + `.glassEffectID` + `.matchedGeometry`.
-struct LiquidSegmentedPicker<Item: Identifiable & Equatable>: View where Item.ID: Hashable & Sendable {
-    let items: [Item]
-    @Binding var selection: Item
-    var tint: Color = .accentColor
-    var title: (Item) -> String
-    var symbol: ((Item) -> String?)? = nil
-
-    @Namespace private var morphNamespace
-
-    var body: some View {
-        GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 4) {
-                ForEach(items) { item in
-                    let isSelected = selection == item
-                    Button {
-                        withAnimation(.bouncy(duration: 0.36, extraBounce: 0.08)) {
-                            selection = item
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if let iconName = symbol?(item) {
-                                Image(systemName: iconName)
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            Text(title(item))
-                                .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6.5)
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(.clear)
-                                    .glassEffect(
-                                        .regular.tint(tint.opacity(0.28)).interactive(),
-                                        in: Capsule()
-                                    )
-                                    .glassEffectID("selectedSegment", in: morphNamespace)
-                                    .glassEffectTransition(.matchedGeometry)
-                            }
-                        }
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
+            }
+            .overlay {
+                if isSelected, let accent = accentBorder {
+                    shape.strokeBorder(accent.opacity(0.65), lineWidth: 1.5)
+                } else if isHovered, let accent = accentBorder {
+                    shape.strokeBorder(accent.opacity(0.32), lineWidth: 1)
+                } else {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: colorScheme == .dark
+                                ? [Color.white.opacity(0.14), Color.white.opacity(0.05)]
+                                : [Color.black.opacity(0.06), Color.black.opacity(0.10)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.8
+                    )
                 }
             }
-            .padding(3.5)
-            .glassEffect(.clear, in: Capsule())
-        }
+            .shadow(
+                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.035),
+                radius: isHovered ? 10 : 6,
+                x: 0,
+                y: 2
+            )
     }
 }
 
-/// Interactive Liquid Glass pill toggle that morphs tint and bounce on click.
-struct LiquidPillToggle: View {
-    let title: String
-    let symbol: String
-    @Binding var isOn: Bool
-    var tint: Color = .nsCyan
-    var helpText: String = ""
+/// Pure untinted macOS 26 Liquid Glass floating bar for secondary controls floating directly above scrolling content.
+struct FloatingLiquidBar<Content: View>: View {
+    var cornerRadius: CGFloat = 999
+    var hPadding: CGFloat = 12
+    var vPadding: CGFloat = 7
+    @ViewBuilder var content: () -> Content
 
     var body: some View {
-        Button {
-            withAnimation(.bouncy(duration: 0.32, extraBounce: 0.08)) {
-                isOn.toggle()
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: isOn ? "\(symbol).fill" : symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                Text(title)
-                    .font(.system(size: 11.5, weight: isOn ? .semibold : .medium))
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6.5)
-            .foregroundStyle(isOn ? tint : .secondary)
-            .glassEffect(
-                isOn
-                    ? .regular.tint(tint.opacity(0.26)).interactive()
-                    : .clear.interactive(),
-                in: Capsule()
-            )
+        if cornerRadius >= 100 {
+            content()
+                .padding(.horizontal, hPadding)
+                .padding(.vertical, vPadding)
+                .glassEffect(.regular, in: Capsule())
+        } else {
+            content()
+                .padding(.horizontal, hPadding)
+                .padding(.vertical, vPadding)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .help(helpText)
     }
 }
 
-// MARK: - Micro-Animated & Branded Liquid Glass Atoms
+// MARK: - Crisp UI Atoms (Zero Nested Glass-on-Glass)
 
 struct LivePulseDot: View {
     var color: Color = .nsAmber
-    var size: CGFloat = 8
+    var size: CGFloat = 7
     @State private var pulsing = false
 
     var body: some View {
         ZStack {
             Circle()
-                .fill(color.opacity(0.34))
-                .frame(width: size * 2.2, height: size * 2.2)
+                .fill(color.opacity(0.32))
+                .frame(width: size * 2.1, height: size * 2.1)
                 .scaleEffect(pulsing ? 1.18 : 0.55)
                 .opacity(pulsing ? 0.0 : 0.85)
 
             Circle()
                 .fill(color)
                 .frame(width: size, height: size)
-                .shadow(color: color.opacity(0.65), radius: 4)
         }
-        .frame(width: size * 2.2, height: size * 2.2)
+        .frame(width: size * 2.1, height: size * 2.1)
         .onAppear {
             withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
                 pulsing = true
             }
         }
-    }
-}
-
-struct BrandShieldMark: View {
-    var isAlerting: Bool = false
-    var size: CGFloat = 32
-
-    var body: some View {
-        let tint: Color = isAlerting ? .nsAmber : .nsCyan
-        ZStack {
-            Image(systemName: isAlerting ? "eye.trianglebadge.exclamationmark.fill" : "shield.lefthalf.filled")
-                .font(.system(size: size * 0.48, weight: .semibold))
-                .foregroundStyle(tint)
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .frame(width: size, height: size)
-        .glassEffect(
-            .regular.tint(tint.opacity(0.30)).interactive(),
-            in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        )
     }
 }
 
@@ -338,8 +209,8 @@ struct AppIconView: View {
             .resizable()
             .aspectRatio(contentMode: .fit)
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
-            .shadow(color: .black.opacity(0.16), radius: 2.5, y: 1)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            .shadow(color: .black.opacity(0.10), radius: 1.5, y: 1)
     }
 }
 
@@ -350,15 +221,19 @@ struct CategoryPill: View {
     var body: some View {
         HStack(spacing: compact ? 3.5 : 4.5) {
             Image(systemName: category.sfSymbol)
-                .font(.system(size: compact ? 9.5 : 11, weight: .semibold))
-            Text(category.displayName)
+                .font(.system(size: compact ? 9.5 : 10.5, weight: .semibold))
+            Text(category.shortMatrixTitle)
                 .font(.system(size: compact ? 10 : 11, weight: .semibold))
                 .lineLimit(1)
         }
-        .padding(.horizontal, compact ? 7.5 : 9.5)
-        .padding(.vertical, compact ? 2.5 : 3.5)
+        .padding(.horizontal, compact ? 7 : 8.5)
+        .padding(.vertical, compact ? 2 : 3)
         .foregroundStyle(category.tintColor)
-        .glassEffect(.clear.tint(category.tintColor.opacity(0.24)), in: Capsule())
+        .background(category.tintColor.opacity(0.11), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(category.tintColor.opacity(0.20), lineWidth: 0.7)
+        )
     }
 }
 
@@ -368,72 +243,42 @@ struct OutcomeBadge: View {
     var body: some View {
         HStack(spacing: 4) {
             if outcome == .active {
-                LivePulseDot(color: outcome.tintColor, size: 5.5)
+                LivePulseDot(color: outcome.tintColor, size: 5)
             } else {
                 Circle()
                     .fill(outcome.tintColor)
-                    .frame(width: 5.5, height: 5.5)
+                    .frame(width: 5, height: 5)
             }
             Text(outcome.displayName)
                 .font(.system(size: 10.5, weight: .semibold))
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2.5)
+        .padding(.horizontal, 7.5)
+        .padding(.vertical, 2)
         .foregroundStyle(outcome.tintColor)
-        .glassEffect(.clear.tint(outcome.tintColor.opacity(0.22)), in: Capsule())
+        .background(outcome.tintColor.opacity(0.10), in: Capsule())
     }
 }
 
-struct EngineTelemetryChip: View {
-    let active: Bool
-    let label: String
-    var symbol: String? = nil
-    var activeColor: Color = .nsEmerald
-
-    var body: some View {
-        HStack(spacing: 4.5) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(active ? activeColor : .secondary)
-            } else {
-                Circle()
-                    .fill(active ? activeColor : Color.secondary.opacity(0.45))
-                    .frame(width: 6, height: 6)
-            }
-            Text(label)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(active ? .primary : .secondary)
-        }
-        .padding(.horizontal, 8.5)
-        .padding(.vertical, 3.5)
-        .glassEffect(
-            .regular.tint(active ? activeColor.opacity(0.20) : nil),
-            in: Capsule()
-        )
-    }
-}
-
-struct GlassIconActionButton: View {
+struct CompactActionIconButton: View {
     let symbol: String
     let helpText: String
-    var tint: Color = .primary
+    var tint: Color = .secondary
     let action: () -> Void
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 26, height: 26)
-                .contentShape(Circle())
+                .foregroundStyle(hovered ? Color.primary : tint)
+                .frame(width: 24, height: 24)
+                .background(
+                    hovered ? Color.primary.opacity(0.09) : Color.primary.opacity(0.045),
+                    in: Circle()
+                )
         }
         .buttonStyle(.plain)
-        .glassEffect(
-            .regular.tint(tint == .primary ? nil : tint.opacity(0.22)).interactive(),
-            in: Circle()
-        )
-        .glassEffectTransition(.materialize)
+        .onHover { hovered = $0 }
         .help(helpText)
     }
 }

@@ -78,6 +78,10 @@ public struct AppPermissionEntry: Identifiable, Sendable, Equatable {
     public let lastModified: Date?
     public let indirectObject: String
 
+    public var isObservedFromLiveEvents: Bool {
+        indirectObject == "LIVE_OBSERVED"
+    }
+
     public init(
         category: PermissionCategory,
         rawService: String,
