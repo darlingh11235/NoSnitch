@@ -17,9 +17,9 @@
   - **麦克风 (`CoreAudio`)**：利用 macOS 原生 `AudioHardwareProcessObject` 属性回调，零轮询精准识别正在采集音频输入的具体 `PID` 与 `Bundle ID`。
   - **摄像头 (`CoreMediaIO` + Unified Log)**：硬件状态回调结合系统统一日志归因，实时追踪摄像头开启、关闭与调用方。
   - **录屏与定位 (`ScreenCaptureKit` / `locationd`)**：流式捕获屏幕录制与定位服务的会话起止。
-- **🔐 TCC 隐私授权审计与变更 Diff**
-  - 基于 `DispatchSource` 文件系统事件驱动，只读监控 `TCC.db`（相册、通讯录、日历、提醒事项、文件与文件夹、完全磁盘访问、辅助功能、输入监控、自动化等）。
-  - 自动对比快照，一旦有应用新增、修改或被撤销权限，立即生成「授权变更」审计记录。
+- **🔐 TCC 隐私授权审计、多行 `msgID` 事务关联与变更 Diff**
+  - 基于 `DispatchSource` 文件系统事件驱动，只读监控 `TCC.db`（相册、通讯录、日历、提醒事项、文件与文件夹、完全磁盘访问、辅助功能、输入监控、自动化等），一旦有应用新增、修改或被撤销权限，立即生成「授权变更」审计记录。
+  - 内置 `TCCTransactionCorrelator` 按 `msgID` 关联 macOS 26 `tccd` 多行 XPC 事务日志（`SEND` / `AUTHREQ_CTX` / `AUTHREQ_SUBJECT` / `AUTHREQ_RESULT`），严格区分应用后台静默 **状态预检（`preflight`）** 与真实 **获权调用**，零虚报、零重复计数。
 - **⚡ Apple Silicon (M 系列芯片) 专项优化**
   - 纯原生 `arm64` 编译，无跨架构转译或 Electron/Web 容器开销。
   - 所有采集队列、日志解析、文件监听与 SQLite 写入均调度于 `.utility` QoS，优先运行在 **能效核心（E-Cores）**，避免唤醒性能核心。
@@ -28,10 +28,10 @@
   - 保持 SIP 开启即可工作；默认以普通用户态运行。
   - 提供一键安装/卸载的可选 `LaunchDaemon` 后台助手，采用 **单向只读 Unix Domain Socket 遥测设计**（不接受任何来自客户端的控制或执行指令），用于补全系统级 `/Library/Application Support/com.apple.TCC/TCC.db`（录屏、完全磁盘访问、辅助功能、输入监控等全局授权）的监控。
 - **📊 Liquid Glass 四视图原生审计面板 + 灵动菜单栏控制舱**
-  - **macOS 26 原生 Liquid Glass 设计语言**：全面原生编译于 `macOS 26 SDK`，采用透光窗口背景、`.safeAreaBar` 悬浮折射顶栏、`GlassEffectContainer` / `.glassEffect` 与液态水滴滑动过渡动效（`.glassEffectID` + `GlassEffectTransition`）。
+  - **macOS 26 原生烟熏琉璃 Liquid Glass 设计语言**：全面原生编译于 `macOS 26 SDK`，采用桌面透光窗体（`NSVisualEffectView` `.behindWindow` 烟熏暗色景深 + 焦散微光）、无分割线悬浮圆角玻璃侧栏岛、`.safeAreaBar` 悬浮折射顶栏与 `NSGlassEffectView` 高光折射边框，并通过 `KeepAliveTabDeck` 实现零重建极速切页。
   - **态势总览仪表盘（Swift `Charts`）**：核心隐私指标 Bento 卡、24h / 7 天分时敏感权限趋势柱状图、高频调用应用排行与近期授权变更速览。
-  - **视觉时间轴审计流**：悬浮玻璃筛选舱、按日期分组的时间轨迹轴、占用时长进度条、悬停快捷静默/跳设置，以及右侧滑出式 Liquid Glass 详情抽屉。
-  - **双模应用权限矩阵**：支持一键切换「真·二维交叉矩阵表」（应用 × 11 类核心敏感权限网格横向对比）与「应用隐私卡片网格」，点击应用滑出完整权限与近期活动档案。
+  - **视觉时间轴审计流**：悬浮玻璃筛选舱、按日期分组的时间轨迹轴、占用时长进度条、一键展开后台预检明细、悬停快捷静默/跳设置，以及右侧滑出式 Liquid Glass 详情抽屉。
+  - **双模应用权限矩阵**：支持一键切换「真·二维交叉矩阵表」（应用 × 9 大全维度核心隐私列横向对比）与「应用隐私卡片网格」，点击应用滑出完整权限与近期活动档案。
   - **灵动菜单栏弹窗 + 专属琉璃图标**：顶栏动态传感器状态图标、呼吸灯实时硬件雷达卡、24h 微型活动火花图，以及内置「深空琉璃护盾 + 侦测之眼」多分辨率 `.icns` 图标。
   - **规则与系统设置**：支持按权限类别配置桌面告警通知、从已发现应用一键加入通知白名单、开机自启、90 天滚动保留，以及导出 **CSV / JSON** 审计报告。
 
