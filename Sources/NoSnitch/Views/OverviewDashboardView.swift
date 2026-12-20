@@ -48,12 +48,18 @@ struct OverviewDashboardView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if !appState.visibleActiveSessions.isEmpty {
-                    liveRadarHeroSection
-                }
+                GlassEffectContainer(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !appState.visibleActiveSessions.isEmpty {
+                            liveRadarHeroSection
+                                .glassEffectTransition(.materialize)
+                        }
 
-                if !appState.hasFullDiskAccess {
-                    fdaCompactInlineNotice
+                        if !appState.hasFullDiskAccess {
+                            fdaCompactGlassStrip
+                                .glassEffectTransition(.materialize)
+                        }
+                    }
                 }
 
                 kpiGridSection
@@ -62,70 +68,113 @@ struct OverviewDashboardView: View {
 
                 bottomBentoRow
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 12)
-            .padding(.bottom, 24)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 26)
         }
+        .scrollContentBackground(.hidden)
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .navigationTitle("态势总览")
-        .navigationSubtitle(
-            appState.visibleActiveSessions.isEmpty
-                ? "所有敏感硬件静默受控 · 纯本地 SQLite 审计"
-                : "当前有 \(appState.visibleActiveSessions.count) 项敏感传感器正在运行"
-        )
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Picker("时间窗口", selection: $appState.dashboardRange) {
-                    ForEach(DashboardRange.allCases) { range in
-                        Text(range.rawValue).tag(range)
+        .safeAreaBar(edge: .top) {
+            floatingTopRefractionBar
+                .padding(.horizontal, 20)
+                .padding(.top, 36)
+                .padding(.bottom, 6)
+        }
+    }
+
+    // MARK: - 1. Floating Liquid Glass Top Refraction Bar
+
+    private var floatingTopRefractionBar: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                // Floating Title & Live Guard Capsule (Single `.glassEffect`, zero nested glass!)
+                HStack(spacing: 10) {
+                    Text("隐私态势总览")
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+
+                    HStack(spacing: 5) {
+                        if appState.visibleActiveSessions.isEmpty {
+                            Circle()
+                                .fill(Color.nsEmerald)
+                                .frame(width: 6.5, height: 6.5)
+                                .shadow(color: Color.nsEmerald.opacity(0.7), radius: 3)
+                            Text("静默受控")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.nsEmerald)
+                        } else {
+                            LivePulseDot(color: .nsAmber, size: 6)
+                            Text("\(appState.visibleActiveSessions.count) 项硬件活跃")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.nsAmber)
+                        }
                     }
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        (appState.visibleActiveSessions.isEmpty ? Color.nsEmerald : Color.nsAmber).opacity(0.16),
+                        in: Capsule()
+                    )
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 176)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 8)
+                .glassEffect(.regular, in: Capsule())
 
-                Toggle(isOn: $appState.showSystemProcesses) {
-                    Label("系统进程", systemImage: "cpu")
-                }
-                .help("显示或隐藏 macOS 系统内置守护进程")
+                Spacer(minLength: 8)
 
-                Button {
+                // Liquid Droplet Range Switcher (Zero blurred text!)
+                GlassSegmentedControl(
+                    items: DashboardRange.allCases,
+                    selection: $appState.dashboardRange,
+                    accent: .nsCyan,
+                    title: { $0.rawValue }
+                )
+
+                GlassCapsuleToggle(
+                    title: "系统进程",
+                    symbol: "cpu",
+                    isOn: $appState.showSystemProcesses,
+                    tint: .nsCyan
+                )
+
+                GlassDropletIconButton(symbol: "arrow.clockwise", helpText: "刷新权限快照与统计") {
                     appState.refreshSystemDiagnostics()
                     Task { await appState.reloadAllData() }
-                } label: {
-                    Label("刷新", systemImage: "arrow.clockwise")
                 }
-                .help("刷新权限快照与统计数据")
             }
         }
     }
 
-    // MARK: - 1. Live Active Sensor Radar (Only when camera/mic/screen/location is live)
+    // MARK: - 2. Live Active Sensor Radar Hero
 
     private var liveRadarHeroSection: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            SurfaceCard(cornerRadius: 14, padding: 14, accentBorder: .nsAmber, isSelected: true) {
+            LiquidCard(cornerRadius: 18, padding: 14, density: .regular, subtleTint: .nsAmber, isSelected: true) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        LivePulseDot(color: .nsAmber, size: 7)
-                        Text("实时硬件传感器占用中")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("检测到敏感硬件正在被前台或后台进程持续调用")
+                        LivePulseDot(color: .nsAmber, size: 7.5)
+                        Text("实时硬件传感器雷达")
+                            .font(.system(size: 13.5, weight: .bold))
+                        Text("检测到敏感硬件正在被持续调用")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("查看时间线") {
-                            appState.selectedTab = .timeline
+                            withAnimation(.bouncy(duration: 0.34)) {
+                                appState.selectedTab = .timeline
+                            }
                         }
                         .controlSize(.small)
+                        .buttonStyle(.glass)
                     }
 
                     LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 260, maximum: 440), spacing: 10)],
+                        columns: [GridItem(.adaptive(minimum: 260, maximum: 450), spacing: 10)],
                         spacing: 10
                     ) {
                         ForEach(appState.visibleActiveSessions) { session in
                             HStack(spacing: 11) {
-                                AppIconView(bundleID: session.appBundleID, path: session.appPath, size: 32)
+                                AppIconView(bundleID: session.appBundleID, path: session.appPath, size: 34)
 
                                 VStack(alignment: .leading, spacing: 2.5) {
                                     HStack(spacing: 6) {
@@ -149,16 +198,17 @@ struct OverviewDashboardView: View {
 
                                 Spacer(minLength: 4)
 
-                                CompactActionIconButton(
-                                    symbol: "gearshape",
-                                    helpText: "打开系统隐私设置",
-                                    tint: session.category.tintColor
-                                ) {
+                                Button {
                                     SystemIntegrationService.shared.openSystemSettings(for: session.category)
+                                } label: {
+                                    Image(systemName: "gearshape.fill")
+                                        .font(.system(size: 11.5))
                                 }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
                             }
                             .padding(10)
-                            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
                 }
@@ -166,22 +216,22 @@ struct OverviewDashboardView: View {
         }
     }
 
-    // MARK: - 2. Compact Neutral FDA Notice Strip (Zero Pastel Banner)
+    // MARK: - 3. Compact Clear-Glass FDA Strip (No Baby-Blue Block!)
 
-    private var fdaCompactInlineNotice: some View {
-        SurfaceCard(cornerRadius: 12, padding: 12) {
+    private var fdaCompactGlassStrip: some View {
+        LiquidCard(cornerRadius: 16, padding: 12, density: .clear) {
             HStack(spacing: 12) {
-                Image(systemName: "lock.shield")
+                Image(systemName: "shield.lefthalf.filled.badge.checkmark")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.nsAmber)
-                    .frame(width: 32, height: 32)
-                    .background(Color.nsAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .foregroundStyle(Color.nsCyan)
+                    .frame(width: 34, height: 34)
+                    .background(Color.nsCyan.opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 1.5) {
-                    Text("尚未授予「完全磁盘访问权限」· 当前仅展示实时捕获的权限动态")
+                    Text("开启「完全磁盘访问权限」以解锁静态 TCC 授权全景")
                         .font(.system(size: 12.5, weight: .semibold))
-                    Text("授权只读读取 TCC.db 后，即可在权限矩阵中盘点所有应用的静态授权清单与提权变更。")
-                        .font(.system(size: 11.5))
+                    Text("当前已实时捕获并呈现硬件与日志调用动态；授权只读访问 TCC.db 后将自动补全所有历史静态授权勾选项。")
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
 
@@ -192,18 +242,19 @@ struct OverviewDashboardView: View {
                         SystemIntegrationService.shared.openFullDiskAccessSettings()
                     }
                     .controlSize(.small)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glass)
 
                     Button("重新检测") {
                         appState.refreshSystemDiagnostics()
                     }
                     .controlSize(.small)
+                    .buttonStyle(.glass)
                 }
             }
         }
     }
 
-    // MARK: - 3. Four Neutral Architectural KPI Cards
+    // MARK: - 4. Four Untinted Crystal `.glassEffect(.clear)` KPI Cards
 
     private var kpiGridSection: some View {
         let activeCount = appState.visibleActiveSessions.count
@@ -216,7 +267,7 @@ struct OverviewDashboardView: View {
             columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
             spacing: 12
         ) {
-            NeutralKPICard(
+            crystalKPICard(
                 title: "实时敏感占用",
                 value: "\(activeCount)",
                 unit: "项",
@@ -227,10 +278,12 @@ struct OverviewDashboardView: View {
                 accent: activeCount > 0 ? .nsAmber : .nsEmerald,
                 isLive: activeCount > 0
             ) {
-                appState.selectedTab = .timeline
+                withAnimation(.bouncy(duration: 0.34)) {
+                    appState.selectedTab = .timeline
+                }
             }
 
-            NeutralKPICard(
+            crystalKPICard(
                 title: appState.dashboardRange == .last24Hours ? "24h 隐私调用" : "7 天隐私调用",
                 value: "\(rangeEvents.count)",
                 unit: "次",
@@ -240,49 +293,111 @@ struct OverviewDashboardView: View {
                 symbol: "waveform.path.ecg",
                 accent: .nsCyan
             ) {
-                appState.selectedTab = .timeline
+                withAnimation(.bouncy(duration: 0.34)) {
+                    appState.selectedTab = .timeline
+                }
             }
 
-            NeutralKPICard(
+            crystalKPICard(
                 title: "涉及高敏应用",
                 value: "\(highRiskApps)",
                 unit: "个",
                 subtitle: "共盘点 \(appState.appSummaries.count) 个应用档案",
-                symbol: "shield.lefthalf.filled.badge.checkmark",
+                symbol: "lock.trianglebadge.exclamationmark.fill",
                 accent: highRiskApps > 0 ? .nsCrimson : .nsViolet
             ) {
-                appState.matrixFilterScope = highRiskApps > 0 ? .highRisk : .all
-                appState.selectedTab = .matrix
+                withAnimation(.bouncy(duration: 0.34)) {
+                    appState.matrixFilterScope = highRiskApps > 0 ? .highRisk : .all
+                    appState.selectedTab = .matrix
+                }
             }
 
-            NeutralKPICard(
+            crystalKPICard(
                 title: "近期授权变更",
                 value: "\(grantChanges)",
                 unit: "次",
                 subtitle: appState.settings.mutedBundleIDs.isEmpty
                     ? "实时桌面告警守护已开启"
                     : "白名单已静默 \(appState.settings.mutedBundleIDs.count) 个应用",
-                symbol: "bell.badge",
+                symbol: "bell.badge.waveform.fill",
                 accent: .nsViolet
             ) {
-                appState.selectedTab = .settings
+                withAnimation(.bouncy(duration: 0.34)) {
+                    appState.selectedTab = .settings
+                }
             }
         }
     }
 
-    // MARK: - 4. Swift Charts Activity Trend Card with Hover Inspection
+    private func crystalKPICard(
+        title: String,
+        value: String,
+        unit: String,
+        subtitle: String,
+        symbol: String,
+        accent: Color,
+        isLive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            LiquidCard(cornerRadius: 18, padding: 14, density: .clear, interactive: true) {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Text(title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.68))
+                        Spacer()
+                        ZStack {
+                            if isLive {
+                                LivePulseDot(color: accent, size: 6.5)
+                            } else {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(accent)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .background(accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(accent.opacity(0.30), lineWidth: 0.75)
+                        )
+                    }
+
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(value)
+                            .font(.system(size: 28, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .contentTransition(.numericText())
+                        Text(unit)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 5. Crystal `.glassEffect(.clear)` Interactive Trend Chart Card
 
     private var activityTrendChartCard: some View {
         let points = buildTrendPoints()
         let totalInChart = points.reduce(0) { $0 + $1.count }
 
-        return SurfaceCard(cornerRadius: 14, padding: 16) {
+        return LiquidCard(cornerRadius: 20, padding: 16, density: .clear) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 8) {
                             Text(appState.dashboardRange == .last24Hours ? "24 小时权限调用趋势" : "最近 7 天权限调用趋势")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(size: 14.5, weight: .bold))
                             if let hovered = selectedChartLabel {
                                 let slotTotal = points.filter { $0.label == hovered }.reduce(0) { $0 + $1.count }
                                 Text("\(hovered) · \(slotTotal) 次调用")
@@ -290,25 +405,26 @@ struct OverviewDashboardView: View {
                                     .foregroundStyle(Color.nsCyan)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 2)
-                                    .background(Color.nsCyan.opacity(0.11), in: Capsule())
+                                    .background(Color.nsCyan.opacity(0.16), in: Capsule())
                             }
                         }
-                        Text("按敏感硬件与隐私数据类型拆分的时段活跃度分布（悬停查看单时段明细）")
+                        Text("按敏感硬件与隐私数据类型拆分的时段活跃度分布（悬停柱体可检视单时段明细）")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.55))
                     }
 
                     Spacer()
 
-                    HStack(spacing: 12) {
+                    HStack(spacing: 11) {
                         ForEach(ChartSeriesGroup.allCases) { group in
                             HStack(spacing: 4.5) {
                                 Circle()
                                     .fill(group.color)
                                     .frame(width: 6.5, height: 6.5)
+                                    .shadow(color: group.color.opacity(0.6), radius: 2.5)
                                 Text(group.rawValue)
                                     .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(.white.opacity(0.68))
                             }
                         }
                     }
@@ -323,23 +439,23 @@ struct OverviewDashboardView: View {
                                 width: .ratio(0.58)
                             )
                             .foregroundStyle(pt.series.color.gradient)
-                            .cornerRadius(3.5)
+                            .cornerRadius(4)
                         }
 
                         if let hovered = selectedChartLabel {
                             RuleMark(x: .value("时段", hovered))
-                                .foregroundStyle(Color.primary.opacity(0.18))
+                                .foregroundStyle(Color.nsCyan.opacity(0.45))
                                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
                         }
                     }
                     .chartXSelection(value: $selectedChartLabel)
                     .chartYAxis {
                         AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { _ in
-                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
-                                .foregroundStyle(Color.secondary.opacity(0.18))
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.6, dash: [3, 3]))
+                                .foregroundStyle(Color.white.opacity(0.10))
                             AxisValueLabel()
                                 .font(.system(size: 10).monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Color.white.opacity(0.45))
                         }
                     }
                     .chartXAxis {
@@ -348,17 +464,18 @@ struct OverviewDashboardView: View {
                                 AxisValueLabel {
                                     Text(label)
                                         .font(.system(size: 10).monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color.white.opacity(0.52))
                                 }
                             }
                         }
                     }
                     .frame(height: 158)
+                    .animation(.bouncy(duration: 0.36), value: appState.dashboardRange)
 
                     if totalInChart == 0 {
-                        Text("当前时间窗口内暂无敏感调用波动")
+                        Text("当前统计窗口内尚无敏感调用波动")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.white.opacity(0.45))
                     }
                 }
             }
@@ -449,7 +566,7 @@ struct OverviewDashboardView: View {
         }
     }
 
-    // MARK: - 5. Bottom Two-Column Bento Breakdown
+    // MARK: - 6. Bottom Two-Column Crystal `.glassEffect(.clear)` Bento Row
 
     private var bottomBentoRow: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -465,30 +582,34 @@ struct OverviewDashboardView: View {
         let topApps = Array(appState.topActiveAppsInDashboard.prefix(5))
         let maxCount = max(1, topApps.first?.eventCount ?? 1)
 
-        return SurfaceCard(cornerRadius: 14, padding: 16) {
+        return LiquidCard(cornerRadius: 20, padding: 16, density: .clear) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Label("高频权限调用应用", systemImage: "app.badge.checkmark")
-                        .font(.system(size: 13.5, weight: .bold))
+                        .font(.system(size: 14, weight: .bold))
                     Spacer()
-                    Button("查看全部") {
-                        appState.selectedTab = .matrix
+                    Button("全部矩阵") {
+                        withAnimation(.bouncy(duration: 0.34)) {
+                            appState.selectedTab = .matrix
+                        }
                     }
-                    .buttonStyle(.link)
-                    .font(.system(size: 11.5, weight: .medium))
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
                 }
 
                 if topApps.isEmpty {
                     Text("暂无应用调用排行")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.white.opacity(0.45))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 28)
                 } else {
                     VStack(spacing: 8) {
                         ForEach(topApps) { item in
                             Button {
-                                appState.filterTimeline(forBundleID: item.bundleID)
+                                withAnimation(.bouncy(duration: 0.34)) {
+                                    appState.filterTimeline(forBundleID: item.bundleID)
+                                }
                             } label: {
                                 HStack(spacing: 10) {
                                     AppIconView(bundleID: item.bundleID, path: item.appPath, size: 26)
@@ -497,11 +618,12 @@ struct OverviewDashboardView: View {
                                         HStack {
                                             Text(item.appName)
                                                 .font(.system(size: 12.5, weight: .semibold))
+                                                .foregroundStyle(.white)
                                                 .lineLimit(1)
                                             Spacer()
                                             Text("\(item.eventCount) 次")
                                                 .font(.system(size: 11.5, weight: .bold).monospacedDigit())
-                                                .foregroundStyle(.secondary)
+                                                .foregroundStyle(.white.opacity(0.75))
                                         }
 
                                         GeometryReader { geo in
@@ -509,16 +631,19 @@ struct OverviewDashboardView: View {
                                             let barColor = item.categories.first?.tintColor ?? .nsCyan
                                             ZStack(alignment: .leading) {
                                                 Capsule()
-                                                    .fill(Color.secondary.opacity(0.10))
+                                                    .fill(Color.white.opacity(0.09))
                                                 Capsule()
                                                     .fill(barColor.gradient)
                                                     .frame(width: geo.size.width * ratio)
+                                                    .shadow(color: barColor.opacity(0.45), radius: 3)
                                             }
                                         }
-                                        .frame(height: 4.5)
+                                        .frame(height: 5)
                                     }
                                 }
-                                .padding(.vertical, 3)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -533,63 +658,68 @@ struct OverviewDashboardView: View {
         let categories = Array(appState.categoryDistributionInDashboard.prefix(5))
         let grantDiffs = Array(appState.recentGrantChanges.prefix(3))
 
-        return SurfaceCard(cornerRadius: 14, padding: 16) {
+        return LiquidCard(cornerRadius: 20, padding: 16, density: .clear) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("敏感权限类型分布", systemImage: "chart.pie")
-                        .font(.system(size: 13.5, weight: .bold))
+                    Label("敏感权限类型分布", systemImage: "chart.pie.fill")
+                        .font(.system(size: 14, weight: .bold))
                     Spacer()
                     if !categories.isEmpty {
                         Text("点击按类别筛选")
                             .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.white.opacity(0.45))
                     }
                 }
 
                 if categories.isEmpty {
                     Text("暂无类别分布统计")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.white.opacity(0.45))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 20)
                 } else {
                     VStack(spacing: 8) {
                         ForEach(categories) { metric in
                             Button {
-                                appState.filterTimeline(forCategory: metric.category)
+                                withAnimation(.bouncy(duration: 0.34)) {
+                                    appState.filterTimeline(forCategory: metric.category)
+                                }
                             } label: {
                                 HStack(spacing: 9) {
                                     Image(systemName: metric.category.sfSymbol)
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundStyle(metric.category.tintColor)
-                                        .frame(width: 22, height: 22)
-                                        .background(metric.category.tintColor.opacity(0.11), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                        .frame(width: 24, height: 24)
+                                        .background(metric.category.tintColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                                     Text(metric.category.displayName)
                                         .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.white.opacity(0.88))
                                         .frame(width: 92, alignment: .leading)
                                         .lineLimit(1)
 
                                     GeometryReader { geo in
                                         ZStack(alignment: .leading) {
                                             Capsule()
-                                                .fill(Color.secondary.opacity(0.10))
+                                                .fill(Color.white.opacity(0.09))
                                             Capsule()
                                                 .fill(metric.category.tintColor.gradient)
                                                 .frame(width: max(6, geo.size.width * CGFloat(metric.share)))
                                         }
                                     }
-                                    .frame(height: 5)
+                                    .frame(height: 5.5)
 
                                     Text("\(Int((metric.share * 100).rounded()))%")
                                         .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(.white.opacity(0.62))
                                         .frame(width: 34, alignment: .trailing)
 
                                     Text("\(metric.count)")
                                         .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(.white)
                                         .frame(width: 28, alignment: .trailing)
                                 }
+                                .padding(.vertical, 2)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -598,7 +728,7 @@ struct OverviewDashboardView: View {
                 }
 
                 Divider()
-                    .opacity(0.4)
+                    .overlay(Color.white.opacity(0.10))
 
                 HStack(spacing: 8) {
                     if grantDiffs.isEmpty {
@@ -607,7 +737,7 @@ struct OverviewDashboardView: View {
                             .foregroundStyle(Color.nsEmerald)
                         Text("近期未检测到应用新增提权或 TCC 授权篡改")
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.white.opacity(0.62))
                     } else {
                         Image(systemName: "bell.badge.fill")
                             .font(.system(size: 12))
@@ -616,70 +746,15 @@ struct OverviewDashboardView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                         Spacer()
                         Button("查看明细") {
-                            appState.selectedTab = .timeline
-                        }
-                        .buttonStyle(.link)
-                        .font(.system(size: 11.5))
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct NeutralKPICard: View {
-    let title: String
-    let value: String
-    let unit: String
-    let subtitle: String
-    let symbol: String
-    let accent: Color
-    var isLive: Bool = false
-    let action: () -> Void
-
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            SurfaceCard(cornerRadius: 14, padding: 14, accentBorder: accent, isHovered: hovered) {
-                VStack(alignment: .leading, spacing: 9) {
-                    HStack {
-                        Text(title)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        ZStack {
-                            if isLive {
-                                LivePulseDot(color: accent, size: 6.5)
-                            } else {
-                                Image(systemName: symbol)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(accent)
+                            withAnimation(.bouncy(duration: 0.34)) {
+                                appState.selectedTab = .timeline
                             }
                         }
-                        .frame(width: 26, height: 26)
-                        .background(accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .buttonStyle(.glass)
+                        .controlSize(.mini)
                     }
-
-                    HStack(alignment: .firstTextBaseline, spacing: 3.5) {
-                        Text(value)
-                            .font(.system(size: 27, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.primary)
-                            .contentTransition(.numericText())
-                        Text(unit)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Text(subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
     }
 }
