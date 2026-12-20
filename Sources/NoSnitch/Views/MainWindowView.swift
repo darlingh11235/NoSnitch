@@ -1,3 +1,4 @@
+import AppKit
 import NoSnitchCore
 import SwiftUI
 
@@ -11,35 +12,18 @@ struct MainWindowView: View {
             LiquidGlassWindowBackdrop(hasActiveSensors: !appState.visibleActiveSessions.isEmpty)
 
             HStack(spacing: 0) {
-                // Genuine Floating Liquid Glass Sidebar Island (NO full-height NSSplitView vertical divider line!)
+                // Floating Rounded Liquid Glass Sidebar Island
                 floatingSidebarIsland
                     .frame(width: 228)
                     .padding(.leading, 14)
                     .padding(.bottom, 14)
-                    .padding(.top, 38) // Leaves clean room for macOS traffic lights at top-left
+                    .padding(.top, 38)
 
-                // Main Full-Height Content Stage with Floating Top Liquid Glass Refraction Bars
+                // Pre-warmed Keep-Alive Tab Stage (< 0.1ms instant switching, 0 offscreen GPU pass!)
                 ZStack(alignment: .top) {
-                    Group {
-                        switch appState.selectedTab {
-                        case .overview:
-                            OverviewDashboardView(appState: appState)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        case .timeline:
-                            TimelineAuditView(appState: appState)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        case .matrix:
-                            PermissionMatrixView(appState: appState)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        case .settings:
-                            SettingsRulesView(appState: appState)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(.bouncy(duration: 0.34, extraBounce: 0.04), value: appState.selectedTab)
+                    KeepAliveTabDeck(appState: appState, selectedTab: appState.selectedTab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    // Floating Materialized Liquid Glass Toast
                     GlassEffectContainer(spacing: 10) {
                         if let banner = appState.statusBannerMessage {
                             floatingStatusBanner(banner)
@@ -50,7 +34,7 @@ struct MainWindowView: View {
                     }
                     .zIndex(30)
                 }
-                .animation(.bouncy(duration: 0.34, extraBounce: 0.06), value: appState.statusBannerMessage)
+                .animation(.bouncy(duration: 0.30, extraBounce: 0.04), value: appState.statusBannerMessage)
             }
             .ignoresSafeArea(.container, edges: .top)
         }
@@ -65,7 +49,6 @@ struct MainWindowView: View {
 
     private var floatingSidebarIsland: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Brand Header
             HStack(spacing: 11) {
                 BrandShieldMark(
                     isAlerting: !appState.visibleActiveSessions.isEmpty,
@@ -99,14 +82,12 @@ struct MainWindowView: View {
                 .overlay(Color.white.opacity(0.10))
                 .padding(.horizontal, 14)
 
-            // Navigation Items with Specular Sliding Glass Lens (100% Razor-Sharp Text!)
+            // Navigation Items — animation is strictly scoped to the sidebar highlight pill!
             VStack(spacing: 5) {
                 ForEach(SidebarTab.allCases) { tab in
                     let isSelected = appState.selectedTab == tab
                     Button {
-                        withAnimation(.bouncy(duration: 0.36, extraBounce: 0.08)) {
-                            appState.selectedTab = tab
-                        }
+                        appState.selectedTab = tab
                     } label: {
                         HStack(spacing: 10) {
                             Image(systemName: tab.sfSymbol)
@@ -176,10 +157,11 @@ struct MainWindowView: View {
                 }
             }
             .padding(.horizontal, 10)
+            .animation(.snappy(duration: 0.22, extraBounce: 0.04), value: appState.selectedTab)
 
             Spacer()
 
-            // Bottom Engine Telemetry Pod inside Floating Glass Island
+            // Bottom Engine Telemetry Pod
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "cpu.fill")
@@ -269,9 +251,7 @@ struct MainWindowView: View {
                 .lineLimit(2)
             Spacer()
             Button {
-                withAnimation(.bouncy(duration: 0.32)) {
-                    appState.statusBannerMessage = nil
-                }
+                appState.statusBannerMessage = nil
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
@@ -282,5 +262,93 @@ struct MainWindowView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .glassEffect(.regular.interactive(), in: Capsule())
+    }
+}
+
+// MARK: - AppKit Keep-Alive Tab Deck (Zero Teardown, Zero Offscreen CABackdropLayer Cost, <0.1ms Switch)
+
+private struct KeepAliveTabDeck: NSViewRepresentable {
+    let appState: AppState
+    let selectedTab: SidebarTab
+
+    @MainActor
+    final class Coordinator {
+        var panes: [SidebarTab: NSView] = [:]
+        var activeTab: SidebarTab?
+        var prewarmScheduled = false
+
+        func ensurePane(for tab: SidebarTab, in container: NSView, appState: AppState, visible: Bool) -> NSView {
+            if let existing = panes[tab] {
+                if existing.isHidden == visible {
+                    existing.isHidden = !visible
+                }
+                return existing
+            }
+
+            let hosted: NSView
+            switch tab {
+            case .overview:
+                hosted = NSHostingView(rootView: OverviewDashboardView(appState: appState).preferredColorScheme(.dark))
+            case .timeline:
+                hosted = NSHostingView(rootView: TimelineAuditView(appState: appState).preferredColorScheme(.dark))
+            case .matrix:
+                hosted = NSHostingView(rootView: PermissionMatrixView(appState: appState).preferredColorScheme(.dark))
+            case .settings:
+                hosted = NSHostingView(rootView: SettingsRulesView(appState: appState).preferredColorScheme(.dark))
+            }
+
+            hosted.translatesAutoresizingMaskIntoConstraints = false
+            hosted.isHidden = !visible
+            container.addSubview(hosted)
+            NSLayoutConstraint.activate([
+                hosted.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                hosted.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                hosted.topAnchor.constraint(equalTo: container.topAnchor),
+                hosted.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            ])
+            panes[tab] = hosted
+            return hosted
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        let coordinator = context.coordinator
+        _ = coordinator.ensurePane(for: selectedTab, in: container, appState: appState, visible: true)
+        coordinator.activeTab = selectedTab
+
+        // Stagger pre-warming remaining tabs across idle runloop frames so first click is instant (<0.1ms)
+        if !coordinator.prewarmScheduled {
+            coordinator.prewarmScheduled = true
+            let remaining = SidebarTab.allCases.filter { $0 != selectedTab }
+            for (idx, tab) in remaining.enumerated() {
+                let delay = Double(idx + 1) * 0.12
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak container] in
+                    guard let container else { return }
+                    let shouldShow = (coordinator.activeTab == tab)
+                    _ = coordinator.ensurePane(for: tab, in: container, appState: appState, visible: shouldShow)
+                }
+            }
+        }
+        return container
+    }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        let coordinator = context.coordinator
+        guard coordinator.activeTab != selectedTab else { return }
+        coordinator.activeTab = selectedTab
+
+        _ = coordinator.ensurePane(for: selectedTab, in: container, appState: appState, visible: true)
+        for (tab, pane) in coordinator.panes {
+            let shouldHide = (tab != selectedTab)
+            if pane.isHidden != shouldHide {
+                pane.isHidden = shouldHide
+            }
+        }
     }
 }

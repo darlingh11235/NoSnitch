@@ -1,12 +1,6 @@
 import NoSnitchCore
 import SwiftUI
 
-private struct TimelineDaySection: Identifiable {
-    let id: Date
-    let title: String
-    let events: [PermissionEvent]
-}
-
 struct TimelineAuditView: View {
     @Bindable var appState: AppState
     @Namespace private var categoryLensNS
@@ -51,7 +45,7 @@ struct TimelineAuditView: View {
                         .glassEffect(.clear, in: Capsule())
                     }
 
-                    ForEach(groupedDaySections) { section in
+                    ForEach(appState.cachedTimelineSections) { section in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
                                 Image(systemName: "calendar.badge.clock")
@@ -96,9 +90,7 @@ struct TimelineAuditView: View {
                                             SystemIntegrationService.shared.revealAppInFinder(path: event.appPath)
                                         },
                                         onFocusApp: {
-                                            withAnimation(.bouncy(duration: 0.34)) {
-                                                appState.openAppInMatrix(bundleID: event.appBundleID)
-                                            }
+                                            appState.openAppInMatrix(bundleID: event.appBundleID)
                                         }
                                     )
                                 }
@@ -325,30 +317,7 @@ struct TimelineAuditView: View {
         }
     }
 
-    // MARK: - 3. Grouping & Empty State
-
-    private var groupedDaySections: [TimelineDaySection] {
-        let cal = Calendar.current
-        var order: [Date] = []
-        var bucketMap: [Date: [PermissionEvent]] = [:]
-
-        for ev in appState.timelineEvents {
-            let day = cal.startOfDay(for: ev.timestamp)
-            if bucketMap[day] == nil {
-                order.append(day)
-                bucketMap[day] = []
-            }
-            bucketMap[day]?.append(ev)
-        }
-
-        return order.map { day in
-            TimelineDaySection(
-                id: day,
-                title: TimeFormatters.daySectionTitle(for: day),
-                events: bucketMap[day] ?? []
-            )
-        }
-    }
+    // MARK: - 3. Empty State
 
     private var emptyTimelineView: some View {
         VStack(spacing: 14) {
@@ -591,13 +560,12 @@ private struct TimelineTrackEventRow: View {
             }
 
             Button(action: onSelect) {
-                LiquidCard(
+                CrystalRowCard(
                     cornerRadius: 15,
                     padding: 12,
-                    density: isSelected ? .regular : .clear,
-                    subtleTint: isSelected ? event.category.tintColor : nil,
-                    interactive: true,
-                    isSelected: isSelected
+                    accent: event.category.tintColor,
+                    isSelected: isSelected,
+                    isHovered: isHovered
                 ) {
                     HStack(spacing: 12) {
                         AppIconView(bundleID: event.appBundleID, path: event.appPath, size: 32)
@@ -638,38 +606,36 @@ private struct TimelineTrackEventRow: View {
 
                                 Spacer(minLength: 4)
 
-                                GlassEffectContainer(spacing: 6) {
-                                    if isHovered || isSelected {
-                                        HStack(spacing: 5) {
-                                            GlassDropletIconButton(
-                                                symbol: isMuted ? "bell.fill" : "bell.slash",
-                                                helpText: isMuted ? "恢复通知" : "静默该应用",
-                                                action: onToggleMute
+                                if isHovered || isSelected {
+                                    HStack(spacing: 5) {
+                                        FastGlassIconButton(
+                                            symbol: isMuted ? "bell.fill" : "bell.slash",
+                                            helpText: isMuted ? "恢复通知" : "静默该应用",
+                                            action: onToggleMute
+                                        )
+                                        FastGlassIconButton(
+                                            symbol: "square.grid.3x3.topleft.filled",
+                                            helpText: "查看权限档案",
+                                            action: onFocusApp
+                                        )
+                                        FastGlassIconButton(
+                                            symbol: "gearshape.fill",
+                                            helpText: "系统隐私设置",
+                                            tint: event.category.tintColor,
+                                            action: onOpenSettings
+                                        )
+                                        if event.appPath != nil {
+                                            FastGlassIconButton(
+                                                symbol: "folder",
+                                                helpText: "访达定位",
+                                                action: onRevealFinder
                                             )
-                                            GlassDropletIconButton(
-                                                symbol: "square.grid.3x3.topleft.filled",
-                                                helpText: "查看权限档案",
-                                                action: onFocusApp
-                                            )
-                                            GlassDropletIconButton(
-                                                symbol: "gearshape.fill",
-                                                helpText: "系统隐私设置",
-                                                tint: event.category.tintColor,
-                                                action: onOpenSettings
-                                            )
-                                            if event.appPath != nil {
-                                                GlassDropletIconButton(
-                                                    symbol: "folder",
-                                                    helpText: "访达定位",
-                                                    action: onRevealFinder
-                                                )
-                                            }
                                         }
-                                    } else {
-                                        Text(TimeFormatters.relativeOrShort(event.timestamp))
-                                            .font(.system(size: 11).monospacedDigit())
-                                            .foregroundStyle(.white.opacity(0.55))
                                     }
+                                } else {
+                                    Text(TimeFormatters.relativeOrShort(event.timestamp))
+                                        .font(.system(size: 11).monospacedDigit())
+                                        .foregroundStyle(.white.opacity(0.55))
                                 }
                             }
 
@@ -706,11 +672,7 @@ private struct TimelineTrackEventRow: View {
                 }
             }
             .buttonStyle(.plain)
-            .onHover { hovering in
-                withAnimation(.bouncy(duration: 0.24)) {
-                    isHovered = hovering
-                }
-            }
+            .onHover { isHovered = $0 }
         }
     }
 }

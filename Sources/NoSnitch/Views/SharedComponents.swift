@@ -105,6 +105,14 @@ extension AppPermissionSummary {
 struct TransparentGlassWindowConfigurator: NSViewRepresentable {
     var isMenuBarPopover: Bool = false
 
+    final class Coordinator {
+        var configuredWindowNumber: Int?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let effectView = NSVisualEffectView()
         effectView.material = .hudWindow
@@ -112,20 +120,27 @@ struct TransparentGlassWindowConfigurator: NSViewRepresentable {
         effectView.state = .active
         effectView.appearance = NSAppearance(named: .darkAqua)
         effectView.isEmphasized = true
+        let coordinator = context.coordinator
         DispatchQueue.main.async {
-            configureWindow(for: effectView)
+            configureWindowIfNeeded(for: effectView, coordinator: coordinator)
         }
         return effectView
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        DispatchQueue.main.async {
-            configureWindow(for: nsView)
+        if nsView.window == nil || context.coordinator.configuredWindowNumber != nsView.window?.windowNumber {
+            let coordinator = context.coordinator
+            DispatchQueue.main.async {
+                configureWindowIfNeeded(for: nsView, coordinator: coordinator)
+            }
         }
     }
 
-    private func configureWindow(for view: NSView) {
+    private func configureWindowIfNeeded(for view: NSView, coordinator: Coordinator) {
         guard let window = view.window else { return }
+        guard coordinator.configuredWindowNumber != window.windowNumber else { return }
+        coordinator.configuredWindowNumber = window.windowNumber
+
         window.appearance = NSAppearance(named: .darkAqua)
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -254,6 +269,80 @@ struct LiquidCard<Content: View>: View {
                     )
                 }
             }
+    }
+}
+
+/// Pure SwiftUI GPU-composited smoked-crystal card for high-count scrolling rows (Timeline & Cards Grid).
+/// Avoids creating hundreds of heavy AppKit `NSGlassEffectView` / `CABackdropLayer` bridges inside `LazyVStack`,
+/// keeping tab switching and 120Hz ProMotion scrolling completely jank-free while preserving optical glass aesthetics.
+struct CrystalRowCard<Content: View>: View {
+    var cornerRadius: CGFloat = 15
+    var padding: CGFloat = 12
+    var accent: Color? = nil
+    var isSelected: Bool = false
+    var isHovered: Bool = false
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content()
+            .padding(padding)
+            .background {
+                shape.fill(
+                    LinearGradient(
+                        colors: isSelected
+                            ? [(accent ?? .nsCyan).opacity(0.20), Color.white.opacity(0.06)]
+                            : (isHovered
+                                ? [Color.white.opacity(0.095), Color.white.opacity(0.045)]
+                                : [Color.white.opacity(0.062), Color.white.opacity(0.025)]),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+            }
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: isSelected
+                            ? [(accent ?? .nsCyan).opacity(0.78), (accent ?? .nsCyan).opacity(0.32)]
+                            : (isHovered
+                                ? [Color.white.opacity(0.34), (accent ?? .white).opacity(0.16)]
+                                : [Color.white.opacity(0.19), Color.white.opacity(0.05)]),
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isSelected ? 1.4 : 0.85
+                )
+            }
+    }
+}
+
+/// Lightweight GPU-composited circular icon button for row hover actions (zero `NSGlassEffectView` instantiation spike on hover).
+struct FastGlassIconButton: View {
+    let symbol: String
+    let helpText: String
+    var tint: Color = .white
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 26, height: 26)
+                .background(
+                    hovered ? Color.white.opacity(0.20) : Color.white.opacity(0.10),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(hovered ? 0.42 : 0.20), lineWidth: 0.75)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(helpText)
     }
 }
 

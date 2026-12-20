@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import NoSnitchCore
 import Observation
+import SwiftUI
 import UniformTypeIdentifiers
 
 public enum SidebarTab: String, CaseIterable, Identifiable {
@@ -11,15 +12,6 @@ public enum SidebarTab: String, CaseIterable, Identifiable {
     case settings = "规则与系统设置"
 
     public var id: String { rawValue }
-
-    var subtitle: String {
-        switch self {
-        case .overview: return "全局隐私态势与活动趋势"
-        case .timeline: return "传感器会话与权限审计流"
-        case .matrix: return "二维交叉授权表与应用档案"
-        case .settings: return "采集引擎、告警与存储策略"
-        }
-    }
 
     var sfSymbol: String {
         switch self {
@@ -87,12 +79,59 @@ public struct CategoryUsageMetric: Identifiable, Sendable {
     public let share: Double
 }
 
+public enum DashboardChartSeriesGroup: String, CaseIterable, Identifiable, Sendable {
+    case camera = "摄像头"
+    case microphone = "麦克风"
+    case screen = "录屏"
+    case location = "定位"
+    case privacy = "文件与隐私"
+
+    public var id: String { rawValue }
+
+    var color: Color {
+        switch self {
+        case .camera: return .nsEmerald
+        case .microphone: return .nsAmber
+        case .screen: return .nsViolet
+        case .location: return .nsCyan
+        case .privacy: return .indigo
+        }
+    }
+
+    static func from(_ category: PermissionCategory) -> DashboardChartSeriesGroup {
+        switch category {
+        case .camera: return .camera
+        case .microphone: return .microphone
+        case .screenRecording: return .screen
+        case .location: return .location
+        default: return .privacy
+        }
+    }
+}
+
+public struct DashboardTrendPoint: Identifiable, Sendable {
+    public var id: String { "\(slotIndex)-\(series.rawValue)" }
+    public let slotIndex: Int
+    public let date: Date
+    public let label: String
+    public let series: DashboardChartSeriesGroup
+    public let count: Int
+}
+
+public struct TimelineDaySection: Identifiable, Sendable {
+    public let id: Date
+    public let title: String
+    public let events: [PermissionEvent]
+}
+
 @MainActor
 @Observable
 final class AppState {
     // Navigation & Filters
     var selectedTab: SidebarTab = .overview
-    var dashboardRange: DashboardRange = .last24Hours
+    var dashboardRange: DashboardRange = .last24Hours {
+        didSet { rebuildDashboardCache() }
+    }
     var searchText: String = "" { didSet { scheduleReloadTimeline() } }
     var selectedCategory: PermissionCategory? = nil { didSet { scheduleReloadTimeline() } }
     var selectedBundleFilter: String? = nil { didSet { scheduleReloadTimeline() } }
@@ -115,8 +154,12 @@ final class AppState {
 
     // Matrix State
     var matrixMode: MatrixViewMode = .crossGrid
-    var matrixFilterScope: MatrixFilterScope = .all
-    var matrixSearchText: String = ""
+    var matrixFilterScope: MatrixFilterScope = .all {
+        didSet { rebuildFilteredAppSummariesCache() }
+    }
+    var matrixSearchText: String = "" {
+        didSet { rebuildFilteredAppSummariesCache() }
+    }
     var selectedAppSummary: AppPermissionSummary? = nil
 
     // Timeline Selection
@@ -128,6 +171,18 @@ final class AppState {
     var dashboardEvents: [PermissionEvent] = []
     var recentMenuEvents: [PermissionEvent] = []
     var appSummaries: [AppPermissionSummary] = []
+
+    // O(1) Pre-Computed View Caches (eliminates main-thread O(N) recomputations during tab switching & animations)
+    var cachedTimelineSections: [TimelineDaySection] = []
+    var cachedFilteredAppSummaries: [AppPermissionSummary] = []
+    var cachedHighRiskGrantedAppsCount: Int = 0
+    var cachedHourlySparkBuckets24h: [HourlySparkBucket] = []
+    var cachedRangeEventCount: Int = 0
+    var cachedTotalSensorDuration: Double = 0
+    var cachedRecentGrantChanges: [PermissionEvent] = []
+    var cachedTopApps: [TopAppUsageMetric] = []
+    var cachedCategoryDistribution: [CategoryUsageMetric] = []
+    var cachedTrendPoints: [DashboardTrendPoint] = []
 
     // System Status
     var hasFullDiskAccess: Bool = false
@@ -156,11 +211,22 @@ final class AppState {
     private var hasStarted = false
 
     private static let settingsDefaultsKey = "com.nosnitch.settings.v1"
+    private static let hourLabelFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:00"
+        return f
+    }()
+    private static let dayLabelFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM/dd"
+        return f
+    }()
 
     init() {
         loadSettings()
         showSystemProcesses = settings.showSystemProcessesByDefault
         showRawEvents = settings.showRawEventsByDefault
+        rebuildDashboardCache()
     }
 
     func startIfNeeded() {
@@ -196,7 +262,6 @@ final class AppState {
     // MARK: - Monitors Wiring
 
     private func startMonitors() {
-        // 1. CoreAudio Microphone Monitor (Apple Silicon E-core .utility QoS)
         let audio = AudioSensorMonitor { [weak self] signal in
             Task.detached(priority: .utility) {
                 await self?.handleSensorSignal(signal)
@@ -205,7 +270,6 @@ final class AppState {
         audioMonitor = audio
         audio.start()
 
-        // 2. CoreMediaIO Camera Monitor
         let camera = CameraSensorMonitor { [weak self] signal in
             Task.detached(priority: .utility) {
                 await self?.handleSensorSignal(signal)
@@ -214,7 +278,6 @@ final class AppState {
         cameraMonitor = camera
         camera.start()
 
-        // 3. User-level TCC.db event-driven file watcher
         let tccWatcher = TCCDatabaseWatcher(scope: .user) { [weak self] scope, result in
             Task.detached(priority: .utility) {
                 await self?.handleTCCReadResult(scope: scope, result: result, source: .tccDatabase)
@@ -223,7 +286,6 @@ final class AppState {
         userTCCWatcher = tccWatcher
         tccWatcher.start()
 
-        // 4. Unified Log stream (for TCC checks, screen recording, location, camera attribution)
         let logMonitor = UnifiedLogMonitor(
             onSignal: { [weak self] signal in
                 Task.detached(priority: .utility) {
@@ -240,7 +302,6 @@ final class AppState {
         unifiedLogMonitor = logMonitor
         logMonitor.start()
 
-        // 5. Optional Privileged Helper IPC client
         let client = HelperIPCClient(
             onMessage: { [weak self] message in
                 Task.detached(priority: .utility) {
@@ -336,7 +397,7 @@ final class AppState {
         }
     }
 
-    // MARK: - Queries & Actions
+    // MARK: - Queries & Pre-Computed Cache Builders
 
     func refreshSystemDiagnostics() {
         hasFullDiskAccess = TCCDatabaseReader.hasFullDiskAccess()
@@ -353,7 +414,7 @@ final class AppState {
     func scheduleReloadTimeline() {
         reloadTask?.cancel()
         reloadTask = Task {
-            try? await Task.sleep(for: .milliseconds(150))
+            try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled else { return }
             await reloadTimeline()
         }
@@ -368,13 +429,13 @@ final class AppState {
             includeSystemProcesses: showSystemProcesses,
             includeRawTCCAccess: showRawEvents,
             since: selectedRange.startDate,
-            limit: 600
+            limit: 400
         )
         let dashFilter = EventQueryFilter(
             includeSystemProcesses: showSystemProcesses,
             includeRawTCCAccess: false,
             since: Date().addingTimeInterval(-7 * 86400),
-            limit: 2500
+            limit: 2000
         )
         let menuFilter = EventQueryFilter(
             includeSystemProcesses: showSystemProcesses,
@@ -388,25 +449,261 @@ final class AppState {
         let count = (try? await db.totalEventCount()) ?? 0
         let size = await db.databaseFileSizeBytes()
 
+        let sections = Self.groupEventsByDay(events)
+
         self.timelineEvents = events
+        self.cachedTimelineSections = sections
         self.dashboardEvents = dashEvents
         self.recentMenuEvents = menuEvents
         self.totalEventCount = count
         self.databaseSizeBytes = size
 
+        rebuildDashboardCache()
+        rebuildSparkline24hCache()
+
         if let currentSelected = self.selectedEvent {
             self.selectedEvent = events.first(where: { $0.id == currentSelected.id }) ?? currentSelected
         }
+
+        let iconEntries = events.prefix(60).map { ($0.appBundleID, $0.appPath) }
+        SystemIntegrationService.shared.prewarmIcons(entries: iconEntries)
     }
 
     func reloadAppSummaries() async {
         guard let db = database else { return }
         let summaries = (try? await db.fetchAppSummaries(includeSystemProcesses: showSystemProcesses)) ?? []
         self.appSummaries = summaries
+        self.cachedHighRiskGrantedAppsCount = summaries.filter { summary in
+            summary.grantedCategories.contains(where: { $0.isHighSensitivity })
+        }.count
+        rebuildFilteredAppSummariesCache()
+
         if let selected = self.selectedAppSummary {
             self.selectedAppSummary = summaries.first(where: { $0.bundleID == selected.bundleID })
         }
+
+        let iconEntries = summaries.map { ($0.bundleID, $0.appPath) }
+        SystemIntegrationService.shared.prewarmIcons(entries: iconEntries)
     }
+
+    private static func groupEventsByDay(_ events: [PermissionEvent]) -> [TimelineDaySection] {
+        guard !events.isEmpty else { return [] }
+        let cal = Calendar.current
+        var order: [Date] = []
+        var bucketMap: [Date: [PermissionEvent]] = [:]
+
+        for ev in events {
+            let day = cal.startOfDay(for: ev.timestamp)
+            if bucketMap[day] == nil {
+                order.append(day)
+                bucketMap[day] = []
+            }
+            bucketMap[day]?.append(ev)
+        }
+
+        return order.map { day in
+            TimelineDaySection(
+                id: day,
+                title: TimeFormatters.daySectionTitle(for: day),
+                events: bucketMap[day] ?? []
+            )
+        }
+    }
+
+    private func rebuildFilteredAppSummariesCache() {
+        let q = matrixSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        cachedFilteredAppSummaries = appSummaries.filter { summary in
+            switch matrixFilterScope {
+            case .all:
+                break
+            case .highRisk:
+                guard summary.grantedCategories.contains(where: { $0.isHighSensitivity }) else { return false }
+            case .recent:
+                guard summary.lastUsedAt != nil || summary.totalEventCount > 0 else { return false }
+            case .muted:
+                guard settings.mutedBundleIDs.contains(summary.bundleID) else { return false }
+            }
+
+            guard !q.isEmpty else { return true }
+            return summary.appName.localizedCaseInsensitiveContains(q)
+                || summary.bundleID.localizedCaseInsensitiveContains(q)
+                || summary.permissions.contains { $0.category.displayName.localizedCaseInsensitiveContains(q) }
+        }
+    }
+
+    private func rebuildSparkline24hCache() {
+        let cal = Calendar.current
+        let now = Date()
+        let currentHour = cal.dateInterval(of: .hour, for: now)?.start ?? now
+        let startHour = cal.date(byAdding: .hour, value: -23, to: currentHour) ?? now.addingTimeInterval(-23 * 3600)
+
+        var counts = Array(repeating: 0, count: 24)
+        var highCounts = Array(repeating: 0, count: 24)
+
+        for ev in dashboardEvents where ev.timestamp >= startHour {
+            let diffHours = Int(ev.timestamp.timeIntervalSince(startHour) / 3600.0)
+            if diffHours >= 0 && diffHours < 24 {
+                counts[diffHours] += 1
+                if ev.category.isHighSensitivity {
+                    highCounts[diffHours] += 1
+                }
+            }
+        }
+
+        cachedHourlySparkBuckets24h = (0..<24).map { idx in
+            let date = cal.date(byAdding: .hour, value: idx, to: startHour) ?? startHour
+            return HourlySparkBucket(
+                id: idx,
+                hourStart: date,
+                label: Self.hourLabelFormatter.string(from: date),
+                totalCount: counts[idx],
+                highSensitivityCount: highCounts[idx]
+            )
+        }
+    }
+
+    private func rebuildDashboardCache() {
+        let now = Date()
+        let cal = Calendar.current
+        let cutoff: Date = switch dashboardRange {
+        case .last24Hours: now.addingTimeInterval(-24 * 3600)
+        case .last7Days: now.addingTimeInterval(-7 * 86400)
+        }
+
+        let rangeEvents = dashboardEvents.filter { $0.timestamp >= cutoff }
+        cachedRangeEventCount = rangeEvents.count
+
+        // 1. Sensor duration + Top Apps + Category distribution in a SINGLE pass!
+        struct AppAcc {
+            var appName: String
+            var appPath: String?
+            var count: Int = 0
+            var duration: Double = 0
+            var categories: Set<PermissionCategory> = []
+            var lastTs: Date = .distantPast
+        }
+
+        var totalDur: Double = 0
+        var appMap: [String: AppAcc] = [:]
+        var catCounts: [PermissionCategory: Int] = [:]
+
+        for ev in rangeEvents {
+            catCounts[ev.category, default: 0] += 1
+
+            var evDur: Double = 0
+            if let d = ev.durationSeconds {
+                evDur = d
+            } else if let end = ev.endTimestamp {
+                evDur = max(0, end.timeIntervalSince(ev.timestamp))
+            } else if ev.kind == .sensorSession && ev.outcome == .active {
+                evDur = max(0, now.timeIntervalSince(ev.timestamp))
+            }
+            if ev.kind == .sensorSession {
+                totalDur += evDur
+            }
+
+            var acc = appMap[ev.appBundleID] ?? AppAcc(appName: ev.appName, appPath: ev.appPath)
+            acc.count += 1
+            acc.duration += evDur
+            acc.categories.insert(ev.category)
+            if ev.timestamp > acc.lastTs { acc.lastTs = ev.timestamp }
+            if acc.appPath == nil, let p = ev.appPath { acc.appPath = p }
+            appMap[ev.appBundleID] = acc
+        }
+
+        cachedTotalSensorDuration = totalDur
+        cachedRecentGrantChanges = Array(dashboardEvents.filter { $0.kind == .tccGrantChanged }.prefix(6))
+
+        cachedTopApps = appMap.map { bundleID, acc in
+            TopAppUsageMetric(
+                bundleID: bundleID,
+                appName: acc.appName,
+                appPath: acc.appPath,
+                eventCount: acc.count,
+                totalDurationSeconds: acc.duration,
+                categories: acc.categories.sorted { $0.rawValue < $1.rawValue },
+                lastTimestamp: acc.lastTs
+            )
+        }
+        .sorted {
+            if $0.eventCount != $1.eventCount { return $0.eventCount > $1.eventCount }
+            return $0.lastTimestamp > $1.lastTimestamp
+        }
+
+        if rangeEvents.isEmpty {
+            cachedCategoryDistribution = []
+        } else {
+            let total = Double(rangeEvents.count)
+            cachedCategoryDistribution = catCounts
+                .map { CategoryUsageMetric(category: $0.key, count: $0.value, share: Double($0.value) / total) }
+                .sorted { $0.count > $1.count }
+        }
+
+        // 2. Build Chart Trend Points once
+        switch dashboardRange {
+        case .last24Hours:
+            let currentHour = cal.dateInterval(of: .hour, for: now)?.start ?? now
+            let startHour = cal.date(byAdding: .hour, value: -23, to: currentHour) ?? now.addingTimeInterval(-23 * 3600)
+            var buckets: [[DashboardChartSeriesGroup: Int]] = Array(repeating: [:], count: 24)
+            for ev in rangeEvents where ev.timestamp >= startHour {
+                let idx = Int(ev.timestamp.timeIntervalSince(startHour) / 3600.0)
+                if idx >= 0 && idx < 24 {
+                    let grp = DashboardChartSeriesGroup.from(ev.category)
+                    buckets[idx][grp, default: 0] += 1
+                }
+            }
+            var pts: [DashboardTrendPoint] = []
+            pts.reserveCapacity(24 * DashboardChartSeriesGroup.allCases.count)
+            for idx in 0..<24 {
+                let slotDate = cal.date(byAdding: .hour, value: idx, to: startHour) ?? startHour
+                let lbl = Self.hourLabelFormatter.string(from: slotDate)
+                for grp in DashboardChartSeriesGroup.allCases {
+                    pts.append(
+                        DashboardTrendPoint(
+                            slotIndex: idx,
+                            date: slotDate,
+                            label: lbl,
+                            series: grp,
+                            count: buckets[idx][grp] ?? 0
+                        )
+                    )
+                }
+            }
+            cachedTrendPoints = pts
+
+        case .last7Days:
+            let todayStart = cal.startOfDay(for: now)
+            let startDay = cal.date(byAdding: .day, value: -6, to: todayStart) ?? now.addingTimeInterval(-6 * 86400)
+            var buckets: [[DashboardChartSeriesGroup: Int]] = Array(repeating: [:], count: 7)
+            for ev in rangeEvents where ev.timestamp >= startDay {
+                let dayDiff = cal.dateComponents([.day], from: startDay, to: cal.startOfDay(for: ev.timestamp)).day ?? -1
+                if dayDiff >= 0 && dayDiff < 7 {
+                    let grp = DashboardChartSeriesGroup.from(ev.category)
+                    buckets[dayDiff][grp, default: 0] += 1
+                }
+            }
+            var pts: [DashboardTrendPoint] = []
+            pts.reserveCapacity(7 * DashboardChartSeriesGroup.allCases.count)
+            for idx in 0..<7 {
+                let slotDate = cal.date(byAdding: .day, value: idx, to: startDay) ?? startDay
+                let lbl = idx == 6 ? "今天" : Self.dayLabelFormatter.string(from: slotDate)
+                for grp in DashboardChartSeriesGroup.allCases {
+                    pts.append(
+                        DashboardTrendPoint(
+                            slotIndex: idx,
+                            date: slotDate,
+                            label: lbl,
+                            series: grp,
+                            count: buckets[idx][grp] ?? 0
+                        )
+                    )
+                }
+            }
+            cachedTrendPoints = pts
+        }
+    }
+
+    // MARK: - Navigation & Rules Actions
 
     func filterTimeline(forBundleID bundleID: String) {
         selectedBundleFilter = bundleID
@@ -431,8 +728,6 @@ final class AppState {
         selectedBundleFilter = nil
     }
 
-    // MARK: - Rules & Settings Actions
-
     func toggleMute(bundleID: String) {
         if settings.mutedBundleIDs.contains(bundleID) {
             settings.mutedBundleIDs.remove(bundleID)
@@ -440,6 +735,9 @@ final class AppState {
             settings.mutedBundleIDs.insert(bundleID)
         }
         saveSettings()
+        if matrixFilterScope == .muted {
+            rebuildFilteredAppSummariesCache()
+        }
     }
 
     func toggleNotifiedCategory(_ category: PermissionCategory) {
@@ -539,7 +837,7 @@ final class AppState {
         }
     }
 
-    // MARK: - Computed View Telemetry & Analytics
+    // MARK: - Lightweight O(1) Computed Helpers
 
     var databasePathDisplay: String {
         database?.path ?? SQLiteDatabase.defaultDatabasePath()
@@ -553,166 +851,15 @@ final class AppState {
     var activeDistinctSensorCategories: [PermissionCategory] {
         var seen = Set<PermissionCategory>()
         var ordered: [PermissionCategory] = []
-        for s in visibleActiveSessions {
-            if seen.insert(s.category).inserted {
-                ordered.append(s.category)
-            }
+        for s in visibleActiveSessions where seen.insert(s.category).inserted {
+            ordered.append(s.category)
         }
         return ordered
     }
 
-    var eventsInDashboardRange: [PermissionEvent] {
-        let cutoff: Date
-        switch dashboardRange {
-        case .last24Hours:
-            cutoff = Date().addingTimeInterval(-24 * 3600)
-        case .last7Days:
-            cutoff = Date().addingTimeInterval(-7 * 86400)
-        }
-        return dashboardEvents.filter { $0.timestamp >= cutoff }
-    }
-
-    var last24HourEvents: [PermissionEvent] {
-        let cutoff = Date().addingTimeInterval(-24 * 3600)
-        return dashboardEvents.filter { $0.timestamp >= cutoff }
-    }
-
-    var hourlySparkBuckets24h: [HourlySparkBucket] {
-        let cal = Calendar.current
-        let now = Date()
-        let currentHour = cal.dateInterval(of: .hour, for: now)?.start ?? now
-        let startHour = cal.date(byAdding: .hour, value: -23, to: currentHour) ?? now.addingTimeInterval(-23 * 3600)
-
-        var counts = Array(repeating: 0, count: 24)
-        var highCounts = Array(repeating: 0, count: 24)
-
-        for ev in dashboardEvents where ev.timestamp >= startHour {
-            let diffHours = Int(ev.timestamp.timeIntervalSince(startHour) / 3600.0)
-            if diffHours >= 0 && diffHours < 24 {
-                counts[diffHours] += 1
-                if ev.category.isHighSensitivity {
-                    highCounts[diffHours] += 1
-                }
-            }
-        }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:00"
-
-        return (0..<24).map { idx in
-            let date = cal.date(byAdding: .hour, value: idx, to: startHour) ?? startHour
-            return HourlySparkBucket(
-                id: idx,
-                hourStart: date,
-                label: formatter.string(from: date),
-                totalCount: counts[idx],
-                highSensitivityCount: highCounts[idx]
-            )
-        }
-    }
-
-    var topActiveAppsInDashboard: [TopAppUsageMetric] {
-        struct Acc {
-            var appName: String
-            var appPath: String?
-            var count: Int = 0
-            var duration: Double = 0
-            var categories: Set<PermissionCategory> = []
-            var lastTs: Date = .distantPast
-        }
-        var map: [String: Acc] = [:]
-        for ev in eventsInDashboardRange {
-            var entry = map[ev.appBundleID] ?? Acc(appName: ev.appName, appPath: ev.appPath)
-            entry.count += 1
-            if let d = ev.durationSeconds {
-                entry.duration += d
-            } else if let end = ev.endTimestamp {
-                entry.duration += max(0, end.timeIntervalSince(ev.timestamp))
-            }
-            entry.categories.insert(ev.category)
-            if ev.timestamp > entry.lastTs {
-                entry.lastTs = ev.timestamp
-            }
-            if entry.appPath == nil, let p = ev.appPath {
-                entry.appPath = p
-            }
-            map[ev.appBundleID] = entry
-        }
-
-        return map.map { bundleID, acc in
-            let sortedCats = acc.categories.sorted { $0.rawValue < $1.rawValue }
-            return TopAppUsageMetric(
-                bundleID: bundleID,
-                appName: acc.appName,
-                appPath: acc.appPath,
-                eventCount: acc.count,
-                totalDurationSeconds: acc.duration,
-                categories: sortedCats,
-                lastTimestamp: acc.lastTs
-            )
-        }
-        .sorted {
-            if $0.eventCount != $1.eventCount { return $0.eventCount > $1.eventCount }
-            return $0.lastTimestamp > $1.lastTimestamp
-        }
-    }
-
-    var categoryDistributionInDashboard: [CategoryUsageMetric] {
-        let events = eventsInDashboardRange
-        guard !events.isEmpty else { return [] }
-        var counts: [PermissionCategory: Int] = [:]
-        for ev in events {
-            counts[ev.category, default: 0] += 1
-        }
-        let total = Double(events.count)
-        return counts
-            .map { CategoryUsageMetric(category: $0.key, count: $0.value, share: Double($0.value) / total) }
-            .sorted { $0.count > $1.count }
-    }
-
-    var recentGrantChanges: [PermissionEvent] {
-        dashboardEvents.filter { $0.kind == .tccGrantChanged }.prefix(6).map { $0 }
-    }
-
-    var totalSensorDurationInDashboard: Double {
-        let now = Date()
-        return eventsInDashboardRange.reduce(0.0) { partial, ev in
-            guard ev.kind == .sensorSession else { return partial }
-            if let d = ev.durationSeconds { return partial + d }
-            if let end = ev.endTimestamp { return partial + max(0, end.timeIntervalSince(ev.timestamp)) }
-            if ev.outcome == .active { return partial + max(0, now.timeIntervalSince(ev.timestamp)) }
-            return partial
-        }
-    }
-
-    var highRiskGrantedAppsCount: Int {
-        appSummaries.filter { summary in
-            summary.grantedCategories.contains(where: { $0.isHighSensitivity })
-        }.count
-    }
-
-    var filteredAppSummaries: [AppPermissionSummary] {
-        let q = matrixSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return appSummaries.filter { summary in
-            // Scope filter
-            switch matrixFilterScope {
-            case .all:
-                break
-            case .highRisk:
-                guard summary.grantedCategories.contains(where: { $0.isHighSensitivity }) else { return false }
-            case .recent:
-                guard summary.lastUsedAt != nil || summary.totalEventCount > 0 else { return false }
-            case .muted:
-                guard settings.mutedBundleIDs.contains(summary.bundleID) else { return false }
-            }
-
-            // Text search
-            guard !q.isEmpty else { return true }
-            return summary.appName.localizedCaseInsensitiveContains(q)
-                || summary.bundleID.localizedCaseInsensitiveContains(q)
-                || summary.permissions.contains { $0.category.displayName.localizedCaseInsensitiveContains(q) }
-        }
-    }
+    var highRiskGrantedAppsCount: Int { cachedHighRiskGrantedAppsCount }
+    var filteredAppSummaries: [AppPermissionSummary] { cachedFilteredAppSummaries }
+    var hourlySparkBuckets24h: [HourlySparkBucket] { cachedHourlySparkBuckets24h }
 
     func recentEvents(forBundleID bundleID: String, limit: Int = 8) -> [PermissionEvent] {
         Array(dashboardEvents.filter { $0.appBundleID == bundleID }.prefix(limit))

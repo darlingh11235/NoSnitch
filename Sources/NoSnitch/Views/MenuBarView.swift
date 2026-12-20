@@ -338,9 +338,7 @@ struct MenuBarView: View {
     }
 
     private func openMainWindow(tab: SidebarTab) {
-        withAnimation(.bouncy(duration: 0.34)) {
-            appState.selectedTab = tab
-        }
+        appState.selectedTab = tab
         openWindow(id: "audit")
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
@@ -399,21 +397,19 @@ private struct MenuBarGlassEventRow: View {
             }
             .buttonStyle(.plain)
 
-            GlassEffectContainer(spacing: 5) {
-                if isHovered {
-                    HStack(spacing: 4) {
-                        GlassDropletIconButton(
-                            symbol: isMuted ? "bell.fill" : "bell.slash",
-                            helpText: isMuted ? "恢复通知" : "静默通知",
-                            action: onToggleMute
-                        )
-                        GlassDropletIconButton(
-                            symbol: "gearshape.fill",
-                            helpText: "系统隐私设置",
-                            tint: event.category.tintColor,
-                            action: onOpenSettings
-                        )
-                    }
+            if isHovered {
+                HStack(spacing: 4) {
+                    FastGlassIconButton(
+                        symbol: isMuted ? "bell.fill" : "bell.slash",
+                        helpText: isMuted ? "恢复通知" : "静默通知",
+                        action: onToggleMute
+                    )
+                    FastGlassIconButton(
+                        symbol: "gearshape.fill",
+                        helpText: "系统隐私设置",
+                        tint: event.category.tintColor,
+                        action: onOpenSettings
+                    )
                 }
             }
         }
@@ -423,10 +419,6 @@ private struct MenuBarGlassEventRow: View {
             isHovered ? Color.white.opacity(0.08) : Color.clear,
             in: RoundedRectangle(cornerRadius: 10, style: .continuous)
         )
-        .onHover { hovering in
-            withAnimation(.bouncy(duration: 0.22)) {
-                isHovered = hovering
-            }
-        }
+        .onHover { isHovered = $0 }
     }
 }

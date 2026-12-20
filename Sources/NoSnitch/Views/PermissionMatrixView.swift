@@ -261,8 +261,11 @@ struct PermissionMatrixView: View {
                 .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
 
-            // Unified Crystal-Clear `.glassEffect(.clear)` Matrix Table
-            LiquidCard(cornerRadius: 18, padding: 0, density: .clear) {
+                    LiquidCard(
+                        cornerRadius: 18,
+                        padding: 0,
+                        density: .clear
+                    ) {
                 VStack(spacing: 0) {
                     ForEach(Array(appState.filteredAppSummaries.enumerated()), id: \.element.id) { idx, summary in
                         CrossMatrixGlassRow(
@@ -339,16 +342,14 @@ struct PermissionMatrixView: View {
                 let isMuted = appState.settings.mutedBundleIDs.contains(summary.bundleID)
 
                 Button {
-                    withAnimation(.bouncy(duration: 0.34, extraBounce: 0.06)) {
+                    withAnimation(.snappy(duration: 0.24)) {
                         appState.selectedAppSummary = isSelected ? nil : summary
                     }
                 } label: {
-                    LiquidCard(
+                    CrystalRowCard(
                         cornerRadius: 18,
                         padding: 15,
-                        density: isSelected ? .regular : .clear,
-                        subtleTint: isSelected ? summary.exposureLevel.tint : nil,
-                        interactive: true,
+                        accent: summary.exposureLevel.tint,
                         isSelected: isSelected
                     ) {
                         VStack(alignment: .leading, spacing: 11) {
@@ -499,9 +500,7 @@ struct PermissionMatrixView: View {
 
                     VStack(spacing: 8) {
                         Button {
-                            withAnimation(.bouncy(duration: 0.34)) {
-                                appState.filterTimeline(forBundleID: summary.bundleID)
-                            }
+                            appState.filterTimeline(forBundleID: summary.bundleID)
                         } label: {
                             Label("在时间线查看全部 \(summary.totalEventCount) 条记录", systemImage: "waveform.path.ecg.rectangle")
                                 .font(.system(size: 12, weight: .semibold))
@@ -610,10 +609,8 @@ struct PermissionMatrixView: View {
 
                             ForEach(appEvents) { ev in
                                 Button {
-                                    withAnimation(.bouncy(duration: 0.34)) {
-                                        appState.selectedEvent = ev
-                                        appState.selectedTab = .timeline
-                                    }
+                                    appState.selectedEvent = ev
+                                    appState.selectedTab = .timeline
                                 } label: {
                                     HStack(spacing: 8) {
                                         CategoryPill(category: ev.category, compact: true)

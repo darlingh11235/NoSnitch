@@ -2,45 +2,6 @@ import Charts
 import NoSnitchCore
 import SwiftUI
 
-private enum ChartSeriesGroup: String, CaseIterable, Identifiable {
-    case camera = "摄像头"
-    case microphone = "麦克风"
-    case screen = "录屏"
-    case location = "定位"
-    case privacy = "文件与隐私"
-
-    var id: String { rawValue }
-
-    var color: Color {
-        switch self {
-        case .camera: return .nsEmerald
-        case .microphone: return .nsAmber
-        case .screen: return .nsViolet
-        case .location: return .nsCyan
-        case .privacy: return .indigo
-        }
-    }
-
-    static func from(_ category: PermissionCategory) -> ChartSeriesGroup {
-        switch category {
-        case .camera: return .camera
-        case .microphone: return .microphone
-        case .screenRecording: return .screen
-        case .location: return .location
-        default: return .privacy
-        }
-    }
-}
-
-private struct TrendChartPoint: Identifiable {
-    var id: String { "\(slotIndex)-\(series.rawValue)" }
-    let slotIndex: Int
-    let date: Date
-    let label: String
-    let series: ChartSeriesGroup
-    let count: Int
-}
-
 struct OverviewDashboardView: View {
     @Bindable var appState: AppState
     @State private var selectedChartLabel: String? = nil
@@ -87,7 +48,6 @@ struct OverviewDashboardView: View {
     private var floatingTopRefractionBar: some View {
         GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
-                // Floating Title & Live Guard Capsule (Single `.glassEffect`, zero nested glass!)
                 HStack(spacing: 10) {
                     Text("隐私态势总览")
                         .font(.system(size: 17, weight: .bold, design: .rounded))
@@ -122,7 +82,6 @@ struct OverviewDashboardView: View {
 
                 Spacer(minLength: 8)
 
-                // Liquid Droplet Range Switcher (Zero blurred text!)
                 GlassSegmentedControl(
                     items: DashboardRange.allCases,
                     selection: $appState.dashboardRange,
@@ -160,9 +119,7 @@ struct OverviewDashboardView: View {
                             .foregroundStyle(.secondary)
                         Spacer()
                         Button("查看时间线") {
-                            withAnimation(.bouncy(duration: 0.34)) {
-                                appState.selectedTab = .timeline
-                            }
+                            appState.selectedTab = .timeline
                         }
                         .controlSize(.small)
                         .buttonStyle(.glass)
@@ -216,7 +173,7 @@ struct OverviewDashboardView: View {
         }
     }
 
-    // MARK: - 3. Compact Clear-Glass FDA Strip (No Baby-Blue Block!)
+    // MARK: - 3. Compact Clear-Glass FDA Strip
 
     private var fdaCompactGlassStrip: some View {
         LiquidCard(cornerRadius: 16, padding: 12, density: .clear) {
@@ -254,14 +211,14 @@ struct OverviewDashboardView: View {
         }
     }
 
-    // MARK: - 4. Four Untinted Crystal `.glassEffect(.clear)` KPI Cards
+    // MARK: - 4. Four O(1) Cached Crystal `.glassEffect(.clear)` KPI Cards
 
     private var kpiGridSection: some View {
         let activeCount = appState.visibleActiveSessions.count
-        let rangeEvents = appState.eventsInDashboardRange
-        let totalDur = appState.totalSensorDurationInDashboard
-        let highRiskApps = appState.highRiskGrantedAppsCount
-        let grantChanges = appState.recentGrantChanges.count
+        let rangeCount = appState.cachedRangeEventCount
+        let totalDur = appState.cachedTotalSensorDuration
+        let highRiskApps = appState.cachedHighRiskGrantedAppsCount
+        let grantChanges = appState.cachedRecentGrantChanges.count
 
         return LazyVGrid(
             columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4),
@@ -278,14 +235,12 @@ struct OverviewDashboardView: View {
                 accent: activeCount > 0 ? .nsAmber : .nsEmerald,
                 isLive: activeCount > 0
             ) {
-                withAnimation(.bouncy(duration: 0.34)) {
-                    appState.selectedTab = .timeline
-                }
+                appState.selectedTab = .timeline
             }
 
             crystalKPICard(
                 title: appState.dashboardRange == .last24Hours ? "24h 隐私调用" : "7 天隐私调用",
-                value: "\(rangeEvents.count)",
+                value: "\(rangeCount)",
                 unit: "次",
                 subtitle: totalDur > 0
                     ? "硬件累计占用 \(TimeFormatters.formatDurationCompact(totalDur))"
@@ -293,9 +248,7 @@ struct OverviewDashboardView: View {
                 symbol: "waveform.path.ecg",
                 accent: .nsCyan
             ) {
-                withAnimation(.bouncy(duration: 0.34)) {
-                    appState.selectedTab = .timeline
-                }
+                appState.selectedTab = .timeline
             }
 
             crystalKPICard(
@@ -306,10 +259,8 @@ struct OverviewDashboardView: View {
                 symbol: "lock.trianglebadge.exclamationmark.fill",
                 accent: highRiskApps > 0 ? .nsCrimson : .nsViolet
             ) {
-                withAnimation(.bouncy(duration: 0.34)) {
-                    appState.matrixFilterScope = highRiskApps > 0 ? .highRisk : .all
-                    appState.selectedTab = .matrix
-                }
+                appState.matrixFilterScope = highRiskApps > 0 ? .highRisk : .all
+                appState.selectedTab = .matrix
             }
 
             crystalKPICard(
@@ -322,9 +273,7 @@ struct OverviewDashboardView: View {
                 symbol: "bell.badge.waveform.fill",
                 accent: .nsViolet
             ) {
-                withAnimation(.bouncy(duration: 0.34)) {
-                    appState.selectedTab = .settings
-                }
+                appState.selectedTab = .settings
             }
         }
     }
@@ -385,11 +334,11 @@ struct OverviewDashboardView: View {
         .buttonStyle(.plain)
     }
 
-    // MARK: - 5. Crystal `.glassEffect(.clear)` Interactive Trend Chart Card
+    // MARK: - 5. O(1) Cached Interactive Trend Chart Card
 
     private var activityTrendChartCard: some View {
-        let points = buildTrendPoints()
-        let totalInChart = points.reduce(0) { $0 + $1.count }
+        let points = appState.cachedTrendPoints
+        let totalInChart = appState.cachedRangeEventCount
 
         return LiquidCard(cornerRadius: 20, padding: 16, density: .clear) {
             VStack(alignment: .leading, spacing: 12) {
@@ -416,7 +365,7 @@ struct OverviewDashboardView: View {
                     Spacer()
 
                     HStack(spacing: 11) {
-                        ForEach(ChartSeriesGroup.allCases) { group in
+                        ForEach(DashboardChartSeriesGroup.allCases) { group in
                             HStack(spacing: 4.5) {
                                 Circle()
                                     .fill(group.color)
@@ -470,7 +419,6 @@ struct OverviewDashboardView: View {
                         }
                     }
                     .frame(height: 158)
-                    .animation(.bouncy(duration: 0.36), value: appState.dashboardRange)
 
                     if totalInChart == 0 {
                         Text("当前统计窗口内尚无敏感调用波动")
@@ -492,81 +440,7 @@ struct OverviewDashboardView: View {
         return hour % 3 == 0
     }
 
-    private func buildTrendPoints() -> [TrendChartPoint] {
-        let cal = Calendar.current
-        let now = Date()
-        let events = appState.eventsInDashboardRange
-
-        switch appState.dashboardRange {
-        case .last24Hours:
-            let currentHour = cal.dateInterval(of: .hour, for: now)?.start ?? now
-            let startHour = cal.date(byAdding: .hour, value: -23, to: currentHour) ?? now.addingTimeInterval(-23 * 3600)
-            let fmt = DateFormatter()
-            fmt.dateFormat = "HH:00"
-
-            var buckets: [[ChartSeriesGroup: Int]] = Array(repeating: [:], count: 24)
-            for ev in events where ev.timestamp >= startHour {
-                let idx = Int(ev.timestamp.timeIntervalSince(startHour) / 3600.0)
-                if idx >= 0 && idx < 24 {
-                    let grp = ChartSeriesGroup.from(ev.category)
-                    buckets[idx][grp, default: 0] += 1
-                }
-            }
-
-            var points: [TrendChartPoint] = []
-            for idx in 0..<24 {
-                let slotDate = cal.date(byAdding: .hour, value: idx, to: startHour) ?? startHour
-                let lbl = fmt.string(from: slotDate)
-                for grp in ChartSeriesGroup.allCases {
-                    points.append(
-                        TrendChartPoint(
-                            slotIndex: idx,
-                            date: slotDate,
-                            label: lbl,
-                            series: grp,
-                            count: buckets[idx][grp] ?? 0
-                        )
-                    )
-                }
-            }
-            return points
-
-        case .last7Days:
-            let todayStart = cal.startOfDay(for: now)
-            let startDay = cal.date(byAdding: .day, value: -6, to: todayStart) ?? now.addingTimeInterval(-6 * 86400)
-            let fmt = DateFormatter()
-            fmt.dateFormat = "MM/dd"
-
-            var buckets: [[ChartSeriesGroup: Int]] = Array(repeating: [:], count: 7)
-            for ev in events where ev.timestamp >= startDay {
-                let dayDiff = cal.dateComponents([.day], from: startDay, to: cal.startOfDay(for: ev.timestamp)).day ?? -1
-                if dayDiff >= 0 && dayDiff < 7 {
-                    let grp = ChartSeriesGroup.from(ev.category)
-                    buckets[dayDiff][grp, default: 0] += 1
-                }
-            }
-
-            var points: [TrendChartPoint] = []
-            for idx in 0..<7 {
-                let slotDate = cal.date(byAdding: .day, value: idx, to: startDay) ?? startDay
-                let lbl = idx == 6 ? "今天" : fmt.string(from: slotDate)
-                for grp in ChartSeriesGroup.allCases {
-                    points.append(
-                        TrendChartPoint(
-                            slotIndex: idx,
-                            date: slotDate,
-                            label: lbl,
-                            series: grp,
-                            count: buckets[idx][grp] ?? 0
-                        )
-                    )
-                }
-            }
-            return points
-        }
-    }
-
-    // MARK: - 6. Bottom Two-Column Crystal `.glassEffect(.clear)` Bento Row
+    // MARK: - 6. Bottom Two-Column O(1) Cached Bento Row
 
     private var bottomBentoRow: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -579,7 +453,7 @@ struct OverviewDashboardView: View {
     }
 
     private var topAppsCard: some View {
-        let topApps = Array(appState.topActiveAppsInDashboard.prefix(5))
+        let topApps = Array(appState.cachedTopApps.prefix(5))
         let maxCount = max(1, topApps.first?.eventCount ?? 1)
 
         return LiquidCard(cornerRadius: 20, padding: 16, density: .clear) {
@@ -589,9 +463,7 @@ struct OverviewDashboardView: View {
                         .font(.system(size: 14, weight: .bold))
                     Spacer()
                     Button("全部矩阵") {
-                        withAnimation(.bouncy(duration: 0.34)) {
-                            appState.selectedTab = .matrix
-                        }
+                        appState.selectedTab = .matrix
                     }
                     .buttonStyle(.glass)
                     .controlSize(.small)
@@ -607,9 +479,7 @@ struct OverviewDashboardView: View {
                     VStack(spacing: 8) {
                         ForEach(topApps) { item in
                             Button {
-                                withAnimation(.bouncy(duration: 0.34)) {
-                                    appState.filterTimeline(forBundleID: item.bundleID)
-                                }
+                                appState.filterTimeline(forBundleID: item.bundleID)
                             } label: {
                                 HStack(spacing: 10) {
                                     AppIconView(bundleID: item.bundleID, path: item.appPath, size: 26)
@@ -655,8 +525,8 @@ struct OverviewDashboardView: View {
     }
 
     private var categoryAndGrantsCard: some View {
-        let categories = Array(appState.categoryDistributionInDashboard.prefix(5))
-        let grantDiffs = Array(appState.recentGrantChanges.prefix(3))
+        let categories = Array(appState.cachedCategoryDistribution.prefix(5))
+        let grantDiffs = Array(appState.cachedRecentGrantChanges.prefix(3))
 
         return LiquidCard(cornerRadius: 20, padding: 16, density: .clear) {
             VStack(alignment: .leading, spacing: 12) {
@@ -681,9 +551,7 @@ struct OverviewDashboardView: View {
                     VStack(spacing: 8) {
                         ForEach(categories) { metric in
                             Button {
-                                withAnimation(.bouncy(duration: 0.34)) {
-                                    appState.filterTimeline(forCategory: metric.category)
-                                }
+                                appState.filterTimeline(forCategory: metric.category)
                             } label: {
                                 HStack(spacing: 9) {
                                     Image(systemName: metric.category.sfSymbol)
@@ -746,9 +614,7 @@ struct OverviewDashboardView: View {
                             .font(.system(size: 11.5, weight: .semibold))
                         Spacer()
                         Button("查看明细") {
-                            withAnimation(.bouncy(duration: 0.34)) {
-                                appState.selectedTab = .timeline
-                            }
+                            appState.selectedTab = .timeline
                         }
                         .buttonStyle(.glass)
                         .controlSize(.mini)

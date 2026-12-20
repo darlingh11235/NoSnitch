@@ -28,7 +28,35 @@ final class SystemIntegrationService {
         if let cached = iconCache[key] {
             return cached
         }
+        let image = Self.loadIconFromSystem(bundleID: bundleID, path: path)
+        iconCache[key] = image
+        return image
+    }
 
+    func prewarmIcons(entries: [(bundleID: String, path: String?)]) {
+        let missing = entries.filter { iconCache[$0.path ?? $0.bundleID] == nil }
+        guard !missing.isEmpty else { return }
+
+        var uniqueKeys = Set<String>()
+        let deduplicated = missing.filter { uniqueKeys.insert($0.path ?? $0.bundleID).inserted }
+
+        Task.detached(priority: .utility) {
+            var loaded: [(String, NSImage)] = []
+            loaded.reserveCapacity(deduplicated.count)
+            for item in deduplicated {
+                let key = item.path ?? item.bundleID
+                let img = Self.loadIconFromSystem(bundleID: item.bundleID, path: item.path)
+                loaded.append((key, img))
+            }
+            await MainActor.run { [loaded] in
+                for (k, img) in loaded where SystemIntegrationService.shared.iconCache[k] == nil {
+                    SystemIntegrationService.shared.iconCache[k] = img
+                }
+            }
+        }
+    }
+
+    nonisolated private static func loadIconFromSystem(bundleID: String, path: String?) -> NSImage {
         let image: NSImage
         if let path, FileManager.default.fileExists(atPath: path) {
             image = NSWorkspace.shared.icon(forFile: path)
@@ -39,7 +67,6 @@ final class SystemIntegrationService {
                 ?? NSWorkspace.shared.icon(for: .applicationBundle)
         }
         image.size = NSSize(width: 32, height: 32)
-        iconCache[key] = image
         return image
     }
 
