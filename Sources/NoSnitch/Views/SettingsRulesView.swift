@@ -15,46 +15,83 @@ struct SettingsRulesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                pageHeader
                 engineAndPermissionsSection
                 notificationRulesSection
                 allowlistSection
                 storageAndSystemSection
             }
-            .frame(maxWidth: 860, alignment: .leading)
+            .frame(maxWidth: 880, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .safeAreaBar(edge: .top) {
+            floatingSettingsHeader
+                .frame(maxWidth: 880)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.top, 10)
+                .padding(.bottom, 8)
         }
     }
 
-    private var pageHeader: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("规则与系统采集设置")
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-            Text("配置采集引擎权限边界、桌面实时通知策略、应用静默白名单与本地 SQLite 归档周期")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
+    // MARK: - Floating Liquid Glass Refraction Bar
+
+    private var floatingSettingsHeader: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("规则与系统采集设置")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                    EngineTelemetryChip(
+                        active: appState.hasFullDiskAccess,
+                        label: appState.hasFullDiskAccess ? "FDA 就绪" : "FDA 待授权",
+                        activeColor: .nsEmerald
+                    )
+                    EngineTelemetryChip(
+                        active: appState.helperConnected,
+                        label: appState.helperConnected ? "Root 守护" : "用户态",
+                        activeColor: .nsCyan
+                    )
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .glassEffect(.regular, in: Capsule())
+
+                Spacer()
+
+                Button {
+                    appState.refreshSystemDiagnostics()
+                } label: {
+                    Label("重新检测权限", systemImage: "arrow.clockwise")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.glass)
+            }
         }
     }
 
     // MARK: - 1. System Permissions & Optional Privileged Helper
 
     private var engineAndPermissionsSection: some View {
-        GlassBentoCard(cornerRadius: 18, padding: 18) {
+        GlassBentoCard(cornerRadius: 20, padding: 18, prominence: .clear) {
             VStack(alignment: .leading, spacing: 16) {
                 sectionHeader(title: "系统权限与采集引擎健康舱", symbol: "lock.shield.fill", tint: .nsCyan)
 
                 // Full Disk Access Card
                 HStack(alignment: .center, spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill((appState.hasFullDiskAccess ? Color.nsEmerald : Color.nsAmber).opacity(0.15))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: appState.hasFullDiskAccess ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(appState.hasFullDiskAccess ? Color.nsEmerald : Color.nsAmber)
-                    }
+                    let fdaColor: Color = appState.hasFullDiskAccess ? .nsEmerald : .nsAmber
+                    Image(systemName: appState.hasFullDiskAccess ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(fdaColor)
+                        .frame(width: 44, height: 44)
+                        .glassEffect(
+                            .clear.tint(fdaColor.opacity(0.24)),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
@@ -74,32 +111,35 @@ struct SettingsRulesView: View {
                     Spacer(minLength: 12)
 
                     HStack(spacing: 8) {
-                        Button("打开系统设置") {
-                            SystemIntegrationService.shared.openFullDiskAccessSettings()
+                        if appState.hasFullDiskAccess {
+                            Button("打开系统设置") {
+                                SystemIntegrationService.shared.openFullDiskAccessSettings()
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.glass)
+                        } else {
+                            Button("打开系统设置") {
+                                SystemIntegrationService.shared.openFullDiskAccessSettings()
+                            }
+                            .controlSize(.small)
+                            .buttonStyle(.glassProminent)
                         }
-                        .controlSize(.small)
-                        .liquidGlassButton(prominent: !appState.hasFullDiskAccess)
-
-                        Button("重新检测") {
-                            appState.refreshSystemDiagnostics()
-                        }
-                        .controlSize(.small)
-                        .liquidGlassButton()
                     }
                 }
                 .padding(12)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 // Optional Privileged LaunchDaemon Helper Card
                 HStack(alignment: .center, spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill((appState.helperConnected ? Color.nsCyan : Color.secondary).opacity(0.15))
-                            .frame(width: 44, height: 44)
-                        Image(systemName: appState.helperConnected ? "bolt.shield.fill" : "shield.lefthalf.filled")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(appState.helperConnected ? Color.nsCyan : .secondary)
-                    }
+                    let helperColor: Color = appState.helperConnected ? .nsCyan : .secondary
+                    Image(systemName: appState.helperConnected ? "bolt.shield.fill" : "shield.lefthalf.filled")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(helperColor)
+                        .frame(width: 44, height: 44)
+                        .glassEffect(
+                            .clear.tint(appState.helperConnected ? Color.nsCyan.opacity(0.24) : nil),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        )
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
@@ -125,24 +165,24 @@ struct SettingsRulesView: View {
                             appState.uninstallHelper()
                         }
                         .controlSize(.small)
-                        .liquidGlassButton()
+                        .buttonStyle(.glass)
                     } else {
                         Button("一键安装助手") {
                             appState.installHelper()
                         }
                         .controlSize(.small)
-                        .liquidGlassButton(prominent: true)
+                        .buttonStyle(.glassProminent)
                     }
                 }
                 .padding(12)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 // Engine Diagnostics Strip
                 HStack(spacing: 14) {
                     HStack(spacing: 6) {
                         Image(systemName: "cpu.fill")
                             .foregroundStyle(Color.nsCyan)
-                        Text("芯片架构：\(appState.cpuBrand)（原生 arm64 · .utility 能效核低功耗调度）")
+                        Text("芯片架构：\(appState.cpuBrand)（原生 macOS 26 arm64 · .utility 能效核低功耗调度）")
                     }
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -173,24 +213,30 @@ struct SettingsRulesView: View {
     // MARK: - 2. Notification Rules
 
     private var notificationRulesSection: some View {
-        GlassBentoCard(cornerRadius: 18, padding: 18) {
+        GlassBentoCard(cornerRadius: 20, padding: 18, prominence: .clear) {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     sectionHeader(title: "桌面告警与通知规则", symbol: "bell.badge.fill", tint: .nsAmber)
                     Spacer()
                     if appState.settings.notificationsEnabled {
-                        HStack(spacing: 6) {
-                            Button("高敏推荐预设") {
-                                appState.applyHighRiskNotificationPreset()
-                            }
-                            .controlSize(.mini)
-                            .liquidGlassButton()
+                        GlassEffectContainer(spacing: 6) {
+                            HStack(spacing: 6) {
+                                Button("高敏推荐预设") {
+                                    withAnimation(.bouncy(duration: 0.34)) {
+                                        appState.applyHighRiskNotificationPreset()
+                                    }
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(.glass)
 
-                            Button("全选类别") {
-                                appState.applyAllCategoriesNotificationPreset(from: alertCategories)
+                                Button("全选类别") {
+                                    withAnimation(.bouncy(duration: 0.34)) {
+                                        appState.applyAllCategoriesNotificationPreset(from: alertCategories)
+                                    }
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(.glass)
                             }
-                            .controlSize(.mini)
-                            .liquidGlassButton()
                         }
                     }
                 }
@@ -217,54 +263,58 @@ struct SettingsRulesView: View {
                 }
 
                 Divider()
-                    .opacity(0.45)
+                    .opacity(0.35)
 
-                Text("触发桌面弹窗告警的敏感权限类型（点击切换开关）：")
+                Text("触发桌面弹窗告警的敏感权限类型（点击液态胶囊切换开关）：")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                FlowLayout(spacing: 8) {
-                    ForEach(alertCategories) { category in
-                        let enabled = appState.settings.notifiedCategories.contains(category)
-                        Button {
-                            appState.toggleNotifiedCategory(category)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 11, weight: .semibold))
-                                Image(systemName: category.sfSymbol)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text(category.displayName)
-                                    .font(.system(size: 12, weight: .semibold))
+                GlassEffectContainer(spacing: 8) {
+                    FlowLayout(spacing: 8) {
+                        ForEach(alertCategories) { category in
+                            let enabled = appState.settings.notifiedCategories.contains(category)
+                            Button {
+                                withAnimation(.bouncy(duration: 0.32, extraBounce: 0.08)) {
+                                    appState.toggleNotifiedCategory(category)
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .contentTransition(.symbolEffect(.replace))
+                                    Image(systemName: category.sfSymbol)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                    Text(category.displayName)
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                .padding(.horizontal, 11.5)
+                                .padding(.vertical, 6.5)
+                                .foregroundStyle(enabled ? category.tintColor : .secondary)
+                                .glassEffect(
+                                    enabled
+                                        ? .regular.tint(category.tintColor.opacity(0.30)).interactive()
+                                        : .clear.interactive(),
+                                    in: Capsule()
+                                )
                             }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .foregroundStyle(enabled ? .white : .primary)
-                            .background(
-                                enabled
-                                    ? AnyShapeStyle(category.tintColor.gradient)
-                                    : AnyShapeStyle(Color.primary.opacity(0.055)),
-                                in: Capsule()
-                            )
-                            .shadow(color: enabled ? category.tintColor.opacity(0.25) : .clear, radius: 4, y: 2)
+                            .buttonStyle(.plain)
+                            .disabled(!appState.settings.notificationsEnabled)
+                            .opacity(appState.settings.notificationsEnabled ? 1 : 0.45)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!appState.settings.notificationsEnabled)
-                        .opacity(appState.settings.notificationsEnabled ? 1 : 0.45)
                     }
                 }
             }
         }
     }
 
-    // MARK: - 3. Per-App Allowlist (Mute Notifications)
+    // MARK: - 3. Per-App Allowlist
 
     private var allowlistSection: some View {
         let candidateApps = appState.appSummaries.filter {
             !$0.isSystemProcess && !appState.settings.mutedBundleIDs.contains($0.bundleID)
         }
 
-        return GlassBentoCard(cornerRadius: 18, padding: 18) {
+        return GlassBentoCard(cornerRadius: 20, padding: 18, prominence: .clear) {
             VStack(alignment: .leading, spacing: 13) {
                 HStack {
                     sectionHeader(title: "通知白名单（静默指定应用）", symbol: "bell.slash.fill", tint: .nsViolet)
@@ -273,14 +323,16 @@ struct SettingsRulesView: View {
                         Menu {
                             ForEach(candidateApps.prefix(25)) { summary in
                                 Button("\(summary.appName) (\(summary.bundleID))") {
-                                    appState.toggleMute(bundleID: summary.bundleID)
+                                    withAnimation(.bouncy(duration: 0.34)) {
+                                        appState.toggleMute(bundleID: summary.bundleID)
+                                    }
                                 }
                             }
                         } label: {
                             Label("从已发现应用中选择…", systemImage: "plus.app")
                                 .font(.system(size: 11.5, weight: .medium))
                         }
-                        .menuStyle(.borderedButton)
+                        .buttonStyle(.glass)
                         .controlSize(.small)
                     }
                 }
@@ -299,23 +351,21 @@ struct SettingsRulesView: View {
                             .font(.system(size: 12.5))
                     }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.primary.opacity(0.045), in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                    )
+                    .padding(.vertical, 7.5)
+                    .glassEffect(.clear.interactive(), in: Capsule())
 
                     Button("加入白名单") {
                         let trimmed = manualMuteBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !trimmed.isEmpty else { return }
                         if !appState.settings.mutedBundleIDs.contains(trimmed) {
-                            appState.toggleMute(bundleID: trimmed)
+                            withAnimation(.bouncy(duration: 0.34)) {
+                                appState.toggleMute(bundleID: trimmed)
+                            }
                         }
                         manualMuteBundleID = ""
                     }
                     .controlSize(.small)
-                    .liquidGlassButton(prominent: true)
+                    .buttonStyle(.glassProminent)
                     .disabled(manualMuteBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
@@ -329,35 +379,40 @@ struct SettingsRulesView: View {
                     }
                     .padding(.vertical, 4)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 420), spacing: 8)], spacing: 8) {
-                        ForEach(Array(appState.settings.mutedBundleIDs).sorted(), id: \.self) { bundleID in
-                            let knownSummary = appState.appSummaries.first { $0.bundleID == bundleID }
-                            HStack(spacing: 9) {
-                                AppIconView(bundleID: bundleID, path: knownSummary?.appPath, size: 24)
+                    GlassEffectContainer(spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 420), spacing: 8)], spacing: 8) {
+                            ForEach(Array(appState.settings.mutedBundleIDs).sorted(), id: \.self) { bundleID in
+                                let knownSummary = appState.appSummaries.first { $0.bundleID == bundleID }
+                                HStack(spacing: 9) {
+                                    AppIconView(bundleID: bundleID, path: knownSummary?.appPath, size: 24)
 
-                                VStack(alignment: .leading, spacing: 1) {
-                                    if let name = knownSummary?.appName, name != bundleID {
-                                        Text(name)
-                                            .font(.system(size: 12, weight: .semibold))
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        if let name = knownSummary?.appName, name != bundleID {
+                                            Text(name)
+                                                .font(.system(size: 12, weight: .semibold))
+                                                .lineLimit(1)
+                                        }
+                                        Text(bundleID)
+                                            .font(.system(size: 10.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
                                             .lineLimit(1)
                                     }
-                                    Text(bundleID)
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
 
-                                Spacer()
+                                    Spacer()
 
-                                Button("移除") {
-                                    appState.toggleMute(bundleID: bundleID)
+                                    Button("移除") {
+                                        withAnimation(.bouncy(duration: 0.32)) {
+                                            appState.toggleMute(bundleID: bundleID)
+                                        }
+                                    }
+                                    .controlSize(.mini)
+                                    .buttonStyle(.glass)
                                 }
-                                .controlSize(.mini)
-                                .liquidGlassButton()
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .glassEffectTransition(.materialize)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                     }
                 }
@@ -368,7 +423,7 @@ struct SettingsRulesView: View {
     // MARK: - 4. Local Storage & Launch at Login
 
     private var storageAndSystemSection: some View {
-        GlassBentoCard(cornerRadius: 18, padding: 18) {
+        GlassBentoCard(cornerRadius: 20, padding: 18, prominence: .clear) {
             VStack(alignment: .leading, spacing: 14) {
                 sectionHeader(title: "本地数据库存储与启动偏好", symbol: "externaldrive.fill.badge.checkmark", tint: .nsEmerald)
 
@@ -390,7 +445,7 @@ struct SettingsRulesView: View {
                 }
 
                 Divider()
-                    .opacity(0.45)
+                    .opacity(0.35)
 
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
@@ -401,30 +456,38 @@ struct SettingsRulesView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Picker("", selection: Binding(
-                        get: { appState.settings.retentionDays },
-                        set: { appState.updateRetentionDays($0) }
-                    )) {
-                        Text("30 天").tag(30)
-                        Text("90 天（推荐）").tag(90)
-                        Text("180 天").tag(180)
-                        Text("365 天").tag(365)
+                    Menu {
+                        ForEach([30, 90, 180, 365], id: \.self) { days in
+                            Button {
+                                appState.updateRetentionDays(days)
+                            } label: {
+                                let labelText = days == 90 ? "90 天（推荐）" : "\(days) 天"
+                                if appState.settings.retentionDays == days {
+                                    Label(labelText, systemImage: "checkmark")
+                                } else {
+                                    Text(labelText)
+                                }
+                            }
+                        }
+                    } label: {
+                        Text(appState.settings.retentionDays == 90 ? "90 天（推荐）" : "\(appState.settings.retentionDays) 天")
+                            .font(.system(size: 12, weight: .medium))
                     }
-                    .labelsHidden()
-                    .frame(width: 136)
+                    .buttonStyle(.glass)
 
                     Button("立即清理过期数据") {
                         appState.pruneNow()
                     }
                     .controlSize(.small)
-                    .liquidGlassButton()
+                    .buttonStyle(.glass)
                 }
 
-                // Database Telemetry Pod
                 HStack(spacing: 12) {
                     Image(systemName: "cylinder.split.1x2.fill")
                         .font(.system(size: 18))
                         .foregroundStyle(Color.nsEmerald)
+                        .frame(width: 38, height: 38)
+                        .glassEffect(.clear.tint(Color.nsEmerald.opacity(0.24)), in: Circle())
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("纯本地 SQLite WAL 审计存储（零云端同步 · 零遥测）")
@@ -451,21 +514,18 @@ struct SettingsRulesView: View {
                     }
                 }
                 .padding(12)
-                .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
         }
     }
 
     private func sectionHeader(title: String, symbol: String, tint: Color) -> some View {
         HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(tint.opacity(0.16))
-                    .frame(width: 26, height: 26)
-                Image(systemName: symbol)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(tint)
-            }
+            Image(systemName: symbol)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .glassEffect(.clear.tint(tint.opacity(0.26)), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             Text(title)
                 .font(.system(size: 15, weight: .bold))
         }
@@ -481,9 +541,9 @@ struct SettingsRulesView: View {
         let color = ok ? okTint : offTint
         return Text(ok ? okText : offText)
             .font(.system(size: 10.5, weight: .bold))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 2.5)
             .foregroundStyle(color)
-            .background(color.opacity(0.14), in: Capsule())
+            .glassEffect(.clear.tint(color.opacity(0.24)), in: Capsule())
     }
 }

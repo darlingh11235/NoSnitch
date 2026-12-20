@@ -3,8 +3,8 @@
 > **No silent snooping on your Mac.**  
 > 专为 **Apple Silicon (M 系列芯片)** macOS 原生打造的轻量级应用隐私权限与传感器调用审计工具（Swift 6 + SwiftUI）。
 
-![Platform](https://img.shields.io/badge/platform-macOS%2015%2B%20(Apple%20Silicon)-black)
-![Swift](https://img.shields.io/badge/Swift-6.0-orange)
+![Platform](https://img.shields.io/badge/platform-macOS%2026%2B%20(Apple%20Silicon)-black)
+![Swift](https://img.shields.io/badge/Swift-6.2-orange)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
 **No Snitch** 常驻于 macOS 顶部菜单栏，在不关闭 SIP（系统完整性保护）、零网络上传的前提下，以极低功耗实时监听并记录 Mac 上各类应用对敏感硬件与隐私权限的每一次调用与授权变更。
@@ -28,7 +28,7 @@
   - 保持 SIP 开启即可工作；默认以普通用户态运行。
   - 提供一键安装/卸载的可选 `LaunchDaemon` 后台助手，采用 **单向只读 Unix Domain Socket 遥测设计**（不接受任何来自客户端的控制或执行指令），用于补全系统级 `/Library/Application Support/com.apple.TCC/TCC.db`（录屏、完全磁盘访问、辅助功能、输入监控等全局授权）的监控。
 - **📊 Liquid Glass 四视图原生审计面板 + 灵动菜单栏控制舱**
-  - **macOS 26 原生 Liquid Glass 设计语言**：采用 `GlassEffectContainer` / `.glassEffect` 半透明折射层、环境极光底幕与细腻微动效（在 macOS 15 自动平滑回退至材质高光卡片），自适应深浅色主题。
+  - **macOS 26 原生 Liquid Glass 设计语言**：全面原生编译于 `macOS 26 SDK`，采用透光窗口背景、`.safeAreaBar` 悬浮折射顶栏、`GlassEffectContainer` / `.glassEffect` 与液态水滴滑动过渡动效（`.glassEffectID` + `GlassEffectTransition`）。
   - **态势总览仪表盘（Swift `Charts`）**：核心隐私指标 Bento 卡、24h / 7 天分时敏感权限趋势柱状图、高频调用应用排行与近期授权变更速览。
   - **视觉时间轴审计流**：悬浮玻璃筛选舱、按日期分组的时间轨迹轴、占用时长进度条、悬停快捷静默/跳设置，以及右侧滑出式 Liquid Glass 详情抽屉。
   - **双模应用权限矩阵**：支持一键切换「真·二维交叉矩阵表」（应用 × 11 类核心敏感权限网格横向对比）与「应用隐私卡片网格」，点击应用滑出完整权限与近期活动档案。

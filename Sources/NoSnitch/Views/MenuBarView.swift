@@ -8,52 +8,72 @@ struct MenuBarView: View {
 
     var body: some View {
         ZStack {
-            AmbientGlassBackdrop(hasActiveSensors: !appState.visibleActiveSessions.isEmpty)
+            TranslucentAmbientAura(hasActiveSensors: !appState.visibleActiveSessions.isEmpty)
 
-            VStack(alignment: .leading, spacing: 10) {
-                headerPod
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 10) {
+                    GlassEffectContainer(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !appState.visibleActiveSessions.isEmpty {
+                                activeRadarSection
+                                    .glassEffectTransition(.materialize)
+                            }
 
-                if !appState.visibleActiveSessions.isEmpty {
-                    activeRadarSection
+                            if !appState.hasFullDiskAccess {
+                                fdaQuickBanner
+                                    .glassEffectTransition(.materialize)
+                            }
+                        }
+                    }
+
+                    miniSparklineCard
+
+                    recentDynamicsCard
                 }
-
-                if !appState.hasFullDiskAccess {
-                    fdaQuickBanner
-                }
-
-                miniSparklineCard
-
-                recentDynamicsCard
-
-                footerDock
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
-            .padding(12)
+            .scrollContentBackground(.hidden)
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .safeAreaBar(edge: .top) {
+                headerPod
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
+            }
+            .safeAreaBar(edge: .bottom) {
+                footerDock
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 10)
+            }
         }
-        .frame(width: 388)
+        .containerBackground(.ultraThinMaterial, for: .window)
+        .frame(width: 392, height: 500)
         .onAppear {
             appState.startIfNeeded()
         }
     }
 
-    // MARK: - 1. Control-Center Header
+    // MARK: - 1. Floating Top Liquid Glass Header Pod
 
     private var headerPod: some View {
         HStack(spacing: 10) {
             BrandShieldMark(
                 isAlerting: !appState.visibleActiveSessions.isEmpty,
-                size: 34
+                size: 32
             )
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1.5) {
                 HStack(spacing: 6) {
                     Text("No Snitch")
-                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
                     if !appState.visibleActiveSessions.isEmpty {
                         LivePulseDot(color: .nsAmber, size: 6)
                     }
                 }
                 Text(statusSubtitle)
-                    .font(.system(size: 11))
+                    .font(.system(size: 10.5))
                     .foregroundStyle(appState.visibleActiveSessions.isEmpty ? Color.secondary : Color.nsAmber)
                     .lineLimit(1)
             }
@@ -73,8 +93,9 @@ struct MenuBarView: View {
                 )
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.top, 2)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private var statusSubtitle: String {
@@ -89,7 +110,7 @@ struct MenuBarView: View {
 
     private var activeRadarSection: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            GlassBentoCard(cornerRadius: 14, padding: 11, tint: .nsAmber, useNativeLiquidGlass: true) {
+            GlassBentoCard(cornerRadius: 16, padding: 11, prominence: .regular, tint: .nsAmber) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         LivePulseDot(color: .nsAmber, size: 6.5)
@@ -118,25 +139,30 @@ struct MenuBarView: View {
 
                             Spacer(minLength: 4)
 
-                            HStack(spacing: 5) {
-                                GlassIconActionButton(
-                                    symbol: isMuted ? "bell.fill" : "bell.slash",
-                                    helpText: isMuted ? "恢复通知" : "静默该应用桌面通知"
-                                ) {
-                                    appState.toggleMute(bundleID: session.appBundleID)
-                                }
+                            GlassEffectContainer(spacing: 5) {
+                                HStack(spacing: 5) {
+                                    GlassIconActionButton(
+                                        symbol: isMuted ? "bell.fill" : "bell.slash",
+                                        helpText: isMuted ? "恢复通知" : "静默该应用桌面通知"
+                                    ) {
+                                        appState.toggleMute(bundleID: session.appBundleID)
+                                    }
 
-                                GlassIconActionButton(
-                                    symbol: "gearshape.fill",
-                                    helpText: "打开系统隐私设置",
-                                    tint: session.category.tintColor
-                                ) {
-                                    SystemIntegrationService.shared.openSystemSettings(for: session.category)
+                                    GlassIconActionButton(
+                                        symbol: "gearshape.fill",
+                                        helpText: "打开系统隐私设置",
+                                        tint: session.category.tintColor
+                                    ) {
+                                        SystemIntegrationService.shared.openSystemSettings(for: session.category)
+                                    }
                                 }
                             }
                         }
                         .padding(8)
-                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .glassEffect(
+                            .clear.tint(session.category.tintColor.opacity(0.18)),
+                            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        )
                     }
                 }
             }
@@ -146,7 +172,7 @@ struct MenuBarView: View {
     // MARK: - 3. FDA Onboarding Mini Strip
 
     private var fdaQuickBanner: some View {
-        GlassBentoCard(cornerRadius: 13, padding: 10, tint: .nsAmber) {
+        GlassBentoCard(cornerRadius: 15, padding: 10, prominence: .regular, tint: .nsAmber) {
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.shield.fill")
                     .font(.system(size: 15))
@@ -163,7 +189,7 @@ struct MenuBarView: View {
                     SystemIntegrationService.shared.openFullDiskAccessSettings()
                 }
                 .controlSize(.mini)
-                .liquidGlassButton(prominent: true)
+                .buttonStyle(.glassProminent)
             }
         }
     }
@@ -179,7 +205,7 @@ struct MenuBarView: View {
             appState.dashboardRange = .last24Hours
             openMainWindow(tab: .overview)
         } label: {
-            GlassBentoCard(cornerRadius: 14, padding: 11) {
+            GlassBentoCard(cornerRadius: 16, padding: 12, prominence: .clear, interactive: true) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Label("24h 隐私活动节律", systemImage: "chart.bar.fill")
@@ -194,14 +220,14 @@ struct MenuBarView: View {
                     HStack(alignment: .bottom, spacing: 3.5) {
                         ForEach(buckets) { bucket in
                             let ratio = bucket.totalCount == 0
-                                ? 0.12
-                                : max(0.22, CGFloat(bucket.totalCount) / CGFloat(maxVal))
+                                ? 0.14
+                                : max(0.24, CGFloat(bucket.totalCount) / CGFloat(maxVal))
                             let hasHigh = bucket.highSensitivityCount > 0
 
                             Capsule()
                                 .fill(
                                     bucket.totalCount == 0
-                                        ? AnyShapeStyle(Color.secondary.opacity(0.16))
+                                        ? AnyShapeStyle(Color.secondary.opacity(0.18))
                                         : (hasHigh
                                             ? AnyShapeStyle(Color.nsAmber.gradient)
                                             : AnyShapeStyle(Color.nsCyan.gradient))
@@ -230,25 +256,20 @@ struct MenuBarView: View {
     // MARK: - 5. Hover-Interactive Recent Dynamics Feed
 
     private var recentDynamicsCard: some View {
-        GlassBentoCard(cornerRadius: 15, padding: 10) {
-            VStack(alignment: .leading, spacing: 7) {
+        GlassBentoCard(cornerRadius: 16, padding: 11, prominence: .clear) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("最近权限动态")
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button {
-                        appState.showSystemProcesses.toggle()
-                    } label: {
-                        HStack(spacing: 3.5) {
-                            Image(systemName: appState.showSystemProcesses ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 9.5))
-                            Text("含系统进程")
-                                .font(.system(size: 10.5, weight: .medium))
-                        }
-                        .foregroundStyle(appState.showSystemProcesses ? Color.nsCyan : .secondary)
-                    }
-                    .buttonStyle(.plain)
+                    LiquidPillToggle(
+                        title: "系统进程",
+                        symbol: "cpu",
+                        isOn: $appState.showSystemProcesses,
+                        tint: .nsCyan
+                    )
+                    .scaleEffect(0.92, anchor: .trailing)
                 }
                 .padding(.horizontal, 4)
 
@@ -256,45 +277,44 @@ struct MenuBarView: View {
                     VStack(spacing: 6) {
                         Image(systemName: "checkmark.shield.fill")
                             .font(.system(size: 22))
-                            .foregroundStyle(Color.nsEmerald.opacity(0.8))
+                            .foregroundStyle(Color.nsEmerald)
+                            .frame(width: 44, height: 44)
+                            .glassEffect(.clear.tint(Color.nsEmerald.opacity(0.22)), in: Circle())
                         Text("一切静默 · 暂无敏感调用记录")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 20)
+                    .padding(.vertical, 24)
                 } else {
-                    ScrollView(showsIndicators: false) {
-                        LazyVStack(spacing: 3) {
-                            ForEach(appState.recentMenuEvents.prefix(8)) { event in
-                                MenuBarEventRow(
-                                    event: event,
-                                    isMuted: appState.settings.mutedBundleIDs.contains(event.appBundleID),
-                                    onOpenDetail: {
-                                        appState.selectedEvent = event
-                                        openMainWindow(tab: .timeline)
-                                    },
-                                    onToggleMute: {
-                                        appState.toggleMute(bundleID: event.appBundleID)
-                                    },
-                                    onOpenSettings: {
-                                        SystemIntegrationService.shared.openSystemSettings(for: event.category)
-                                    }
-                                )
-                            }
+                    VStack(spacing: 4) {
+                        ForEach(appState.recentMenuEvents.prefix(10)) { event in
+                            MenuBarEventRow(
+                                event: event,
+                                isMuted: appState.settings.mutedBundleIDs.contains(event.appBundleID),
+                                onOpenDetail: {
+                                    appState.selectedEvent = event
+                                    openMainWindow(tab: .timeline)
+                                },
+                                onToggleMute: {
+                                    appState.toggleMute(bundleID: event.appBundleID)
+                                },
+                                onOpenSettings: {
+                                    SystemIntegrationService.shared.openSystemSettings(for: event.category)
+                                }
+                            )
                         }
                     }
-                    .frame(maxHeight: 236)
                 }
             }
         }
     }
 
-    // MARK: - 6. Liquid Glass Quick-Launch Dock Footer
+    // MARK: - 6. Floating Bottom Liquid Glass Quick-Launch Dock
 
     private var footerDock: some View {
-        LiquidGlassContainer(spacing: 8) {
-            HStack(spacing: 8) {
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 7) {
                 Button {
                     openMainWindow(tab: .overview)
                 } label: {
@@ -302,7 +322,7 @@ struct MenuBarView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .controlSize(.small)
-                .liquidGlassButton(prominent: true)
+                .buttonStyle(.glassProminent)
 
                 GlassIconActionButton(symbol: "waveform.path.ecg.rectangle", helpText: "直达实时时间线") {
                     openMainWindow(tab: .timeline)
@@ -322,17 +342,19 @@ struct MenuBarView: View {
                     appState.stopAll()
                     NSApplication.shared.terminate(nil)
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
+                .controlSize(.small)
+                .buttonStyle(.glass)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: Capsule())
         }
-        .padding(.horizontal, 2)
     }
 
     private func openMainWindow(tab: SidebarTab) {
-        appState.selectedTab = tab
+        withAnimation(.bouncy(duration: 0.34)) {
+            appState.selectedTab = tab
+        }
         openWindow(id: "main")
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
@@ -351,9 +373,9 @@ private struct MenuBarEventRow: View {
         HStack(spacing: 9) {
             Button(action: onOpenDetail) {
                 HStack(spacing: 9) {
-                    AppIconView(bundleID: event.appBundleID, path: event.appPath, size: 25)
+                    AppIconView(bundleID: event.appBundleID, path: event.appPath, size: 26)
 
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2.5) {
                         HStack(spacing: 5) {
                             Text(event.appName)
                                 .font(.system(size: 12, weight: .semibold))
@@ -390,33 +412,36 @@ private struct MenuBarEventRow: View {
             }
             .buttonStyle(.plain)
 
-            if isHovered {
-                HStack(spacing: 4) {
-                    GlassIconActionButton(
-                        symbol: isMuted ? "bell.fill" : "bell.slash",
-                        helpText: isMuted ? "恢复通知" : "静默该应用"
-                    ) {
-                        onToggleMute()
-                    }
-                    GlassIconActionButton(
-                        symbol: "gearshape.fill",
-                        helpText: "系统隐私设置",
-                        tint: event.category.tintColor
-                    ) {
-                        onOpenSettings()
+            GlassEffectContainer(spacing: 5) {
+                if isHovered {
+                    HStack(spacing: 4) {
+                        GlassIconActionButton(
+                            symbol: isMuted ? "bell.fill" : "bell.slash",
+                            helpText: isMuted ? "恢复通知" : "静默该应用"
+                        ) {
+                            onToggleMute()
+                        }
+                        GlassIconActionButton(
+                            symbol: "gearshape.fill",
+                            helpText: "系统隐私设置",
+                            tint: event.category.tintColor
+                        ) {
+                            onOpenSettings()
+                        }
                     }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            isHovered ? event.category.tintColor.opacity(0.10) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6.5)
+        .glassEffect(
+            isHovered
+                ? .regular.tint(event.category.tintColor.opacity(0.22)).interactive()
+                : .clear.interactive(),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
         )
         .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.14)) {
+            withAnimation(.bouncy(duration: 0.24, extraBounce: 0.06)) {
                 isHovered = hovering
             }
         }

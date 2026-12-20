@@ -3,66 +3,76 @@ import SwiftUI
 
 struct MainWindowView: View {
     @Bindable var appState: AppState
+    @Namespace private var sidebarGlassNS
 
     var body: some View {
         NavigationSplitView {
             sidebarContent
-                .navigationSplitViewColumnWidth(min: 215, ideal: 232, max: 260)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 236, max: 265)
         } detail: {
             ZStack(alignment: .top) {
-                AmbientGlassBackdrop(hasActiveSensors: !appState.visibleActiveSessions.isEmpty)
+                TranslucentAmbientAura(hasActiveSensors: !appState.visibleActiveSessions.isEmpty)
 
-                VStack(spacing: 0) {
+                Group {
+                    switch appState.selectedTab {
+                    case .overview:
+                        OverviewDashboardView(appState: appState)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    case .timeline:
+                        TimelineAuditView(appState: appState)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    case .matrix:
+                        PermissionMatrixView(appState: appState)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    case .settings:
+                        SettingsRulesView(appState: appState)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(.bouncy(duration: 0.34, extraBounce: 0.04), value: appState.selectedTab)
+
+                // Floating Materialized Liquid Glass Toast over scrolling content
+                GlassEffectContainer(spacing: 10) {
                     if let banner = appState.statusBannerMessage {
                         floatingStatusBanner(banner)
-                            .padding(.horizontal, 20)
-                            .padding(.top, 10)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                            .padding(.horizontal, 24)
+                            .padding(.top, 8)
+                            .glassEffectTransition(.materialize)
                     }
-
-                    Group {
-                        switch appState.selectedTab {
-                        case .overview:
-                            OverviewDashboardView(appState: appState)
-                        case .timeline:
-                            TimelineAuditView(appState: appState)
-                        case .matrix:
-                            PermissionMatrixView(appState: appState)
-                        case .settings:
-                            SettingsRulesView(appState: appState)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .zIndex(10)
             }
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: appState.statusBannerMessage)
+            .animation(.bouncy(duration: 0.36, extraBounce: 0.08), value: appState.statusBannerMessage)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
-        .frame(minWidth: 960, minHeight: 620)
+        .containerBackground(.ultraThinMaterial, for: .window)
+        .frame(minWidth: 980, minHeight: 640)
         .onAppear {
             appState.startIfNeeded()
         }
     }
 
-    // MARK: - Sidebar
+    // MARK: - Native Liquid Glass Sidebar
 
     private var sidebarContent: some View {
-        VStack(spacing: 0) {
-            // Brand Identity Pod
+        VStack(spacing: 10) {
+            // Brand Identity Header
             HStack(spacing: 11) {
                 BrandShieldMark(
                     isAlerting: !appState.visibleActiveSessions.isEmpty,
-                    size: 34
+                    size: 36
                 )
 
                 VStack(alignment: .leading, spacing: 1.5) {
                     HStack(spacing: 6) {
                         Text("No Snitch")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .font(.system(size: 15.5, weight: .bold, design: .rounded))
                         if !appState.visibleActiveSessions.isEmpty {
                             LivePulseDot(color: .nsAmber, size: 6)
                         }
                     }
-                    Text(appState.visibleActiveSessions.isEmpty ? "实时隐私态势哨兵" : "\(appState.visibleActiveSessions.count) 项硬件占用中")
+                    Text(appState.visibleActiveSessions.isEmpty ? "macOS 26 隐私哨兵" : "\(appState.visibleActiveSessions.count) 项硬件占用中")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(appState.visibleActiveSessions.isEmpty ? Color.secondary : Color.nsAmber)
                 }
@@ -70,43 +80,71 @@ struct MainWindowView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
+            .padding(.top, 12)
 
-            List(SidebarTab.allCases, selection: $appState.selectedTab) { tab in
-                HStack(spacing: 9) {
-                    Image(systemName: tab.sfSymbol)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(appState.selectedTab == tab ? Color.accentColor : Color.secondary)
-                        .frame(width: 20)
+            // Liquid Morphing Sidebar Navigation Pods
+            GlassEffectContainer(spacing: 6) {
+                VStack(spacing: 4) {
+                    ForEach(SidebarTab.allCases) { tab in
+                        let isSelected = appState.selectedTab == tab
+                        Button {
+                            withAnimation(.bouncy(duration: 0.36, extraBounce: 0.08)) {
+                                appState.selectedTab = tab
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: tab.sfSymbol)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                    .frame(width: 20)
 
-                    Text(tab.rawValue)
-                        .font(.system(size: 13, weight: appState.selectedTab == tab ? .semibold : .regular))
+                                Text(tab.rawValue)
+                                    .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? Color.primary : Color.primary.opacity(0.82))
 
-                    Spacer(minLength: 4)
+                                Spacer(minLength: 4)
 
-                    if tab == .timeline && !appState.visibleActiveSessions.isEmpty {
-                        Text("\(appState.visibleActiveSessions.count)")
-                            .font(.system(size: 10.5, weight: .bold).monospacedDigit())
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 2)
-                            .foregroundStyle(.white)
-                            .background(Color.nsAmber, in: Capsule())
-                    } else if tab == .matrix && !appState.appSummaries.isEmpty {
-                        Text("\(appState.appSummaries.count)")
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .foregroundStyle(.secondary)
-                            .background(Color.secondary.opacity(0.14), in: Capsule())
+                                if tab == .timeline && !appState.visibleActiveSessions.isEmpty {
+                                    Text("\(appState.visibleActiveSessions.count)")
+                                        .font(.system(size: 10.5, weight: .bold).monospacedDigit())
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 2)
+                                        .foregroundStyle(Color.nsAmber)
+                                        .glassEffect(.regular.tint(Color.nsAmber.opacity(0.32)), in: Capsule())
+                                } else if tab == .matrix && !appState.appSummaries.isEmpty {
+                                    Text("\(appState.appSummaries.count)")
+                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                        .padding(.horizontal, 6.5)
+                                        .padding(.vertical, 1.5)
+                                        .foregroundStyle(.secondary)
+                                        .glassEffect(.clear, in: Capsule())
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .background {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(.clear)
+                                        .glassEffect(
+                                            .regular.tint(Color.accentColor.opacity(0.24)).interactive(),
+                                            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        )
+                                        .glassEffectID("sidebarActiveTab", in: sidebarGlassNS)
+                                        .glassEffectTransition(.matchedGeometry)
+                                }
+                            }
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 3)
-                .tag(tab)
+                .padding(.horizontal, 10)
             }
-            .listStyle(.sidebar)
 
-            // Bottom Engine Telemetry Glass Card
+            Spacer()
+
+            // Bottom Engine Telemetry Liquid Glass Pod
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "cpu.fill")
@@ -141,18 +179,18 @@ struct MainWindowView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "lock.open.shield")
-                            Text("一键开启 FDA 完整审计")
+                            Text("开启 FDA 完整审计")
                         }
                         .font(.system(size: 11, weight: .semibold))
                         .frame(maxWidth: .infinity)
                     }
                     .controlSize(.small)
-                    .liquidGlassButton(prominent: true)
+                    .buttonStyle(.glassProminent)
                     .padding(.top, 2)
                 }
             }
             .padding(12)
-            .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
@@ -189,16 +227,18 @@ struct MainWindowView: View {
                 .lineLimit(2)
             Spacer()
             Button {
-                appState.statusBannerMessage = nil
+                withAnimation(.bouncy(duration: 0.32)) {
+                    appState.statusBannerMessage = nil
+                }
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
-                    .frame(width: 20, height: 20)
+                    .frame(width: 22, height: 22)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.glass)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .liquidGlass(in: Capsule(), tint: Color.nsCyan.opacity(0.16))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .glassEffect(.regular.tint(Color.nsCyan.opacity(0.22)).interactive(), in: Capsule())
     }
 }

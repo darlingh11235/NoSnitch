@@ -8,7 +8,12 @@ DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 CONTENTS="${APP_BUNDLE}/Contents"
 
-echo "==> Building NoSnitch and NoSnitchHelper (Release, native arm64 Apple Silicon)..."
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+SDK_BUILD="$(xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || sw_vers -buildVersion)"
+OS_BUILD="$(sw_vers -buildVersion)"
+
+echo "==> Building NoSnitch and NoSnitchHelper (Release, native arm64 macOS ${SDK_VERSION} SDK)..."
 cd "${ROOT_DIR}"
 SWIFT_BUILD_FLAGS="${SWIFT_BUILD_FLAGS:-}"
 # shellcheck disable=SC2086
@@ -24,7 +29,7 @@ if [[ ! -x "${MAIN_BIN}" || ! -x "${HELPER_BIN}" ]]; then
     exit 1
 fi
 
-echo "==> Assembling ${APP_BUNDLE}..."
+echo "==> Assembling ${APP_BUNDLE} (SDK: macosx${SDK_VERSION}, Build: ${SDK_BUILD})..."
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${CONTENTS}/MacOS" "${CONTENTS}/Helpers" "${CONTENTS}/Resources"
 
@@ -43,6 +48,8 @@ cat > "${CONTENTS}/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>BuildMachineOSBuild</key>
+    <string>${OS_BUILD}</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
@@ -60,19 +67,35 @@ cat > "${CONTENTS}/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
+    <key>DTCompiler</key>
+    <string>com.apple.compilers.llvm.clang.1_0</string>
+    <key>DTPlatformBuild</key>
+    <string>${SDK_BUILD}</string>
+    <key>DTPlatformName</key>
+    <string>macosx</string>
+    <key>DTPlatformVersion</key>
+    <string>${SDK_VERSION}</string>
+    <key>DTSDKBuild</key>
+    <string>${SDK_BUILD}</string>
+    <key>DTSDKName</key>
+    <string>macosx${SDK_VERSION}</string>
+    <key>DTXcode</key>
+    <string>2630</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
-    <string>15.0</string>
+    <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>UIDesignRequiresCompatibility</key>
+    <false/>
 </dict>
 </plist>
 EOF
@@ -80,8 +103,5 @@ EOF
 echo "==> Ad-hoc code signing for local Apple Silicon execution..."
 codesign --force --deep --sign - "${APP_BUNDLE}"
 
-echo "==> Done! App bundle created at:"
+echo "==> Done! App bundle created at (${SDK_PATH}):"
 echo "    ${APP_BUNDLE}"
-echo ""
-echo "Run with:"
-echo "    open \"${APP_BUNDLE}\""
