@@ -1,14 +1,74 @@
 import AppKit
+import NoSnitchCore
 import SwiftUI
+
+extension Notification.Name {
+    static let noSnitchOpenMainWindow = Notification.Name("com.nosnitch.openMainWindow")
+}
 
 final class NoSnitchAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Stay out of the Dock when running purely in the menu bar; window still activates cleanly when opened.
+        // Stay out of the Dock when running as a menu bar utility; main audit window still activates cleanly.
         NSApp.setActivationPolicy(.accessory)
+
+        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let iconImage = NSImage(contentsOf: iconURL)
+        {
+            NSApp.applicationIconImage = iconImage
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            NotificationCenter.default.post(name: .noSnitchOpenMainWindow, object: nil)
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        return true
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+}
+
+private struct MenuBarStatusLabel: View {
+    var appState: AppState
+    @Environment(\.openWindow) private var openWindow
+    @State private var didHandleInitialOpen = false
+
+    var body: some View {
+        let activeCategories = appState.activeDistinctSensorCategories
+        let activeCount = appState.visibleActiveSessions.count
+
+        HStack(spacing: 3) {
+            if activeCategories.isEmpty {
+                Image(systemName: "shield.lefthalf.filled")
+                    .symbolRenderingMode(.hierarchical)
+            } else {
+                ForEach(activeCategories.prefix(2)) { category in
+                    Image(systemName: category.sfSymbol)
+                        .symbolRenderingMode(.hierarchical)
+                }
+                Text("\(activeCount)")
+                    .font(.caption2.weight(.bold).monospacedDigit())
+            }
+        }
+        .onAppear {
+            appState.startIfNeeded()
+            if !didHandleInitialOpen {
+                didHandleInitialOpen = true
+                if !CommandLine.arguments.contains("--background") {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        openWindow(id: "main")
+                        NSApplication.shared.activate(ignoringOtherApps: true)
+                    }
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .noSnitchOpenMainWindow)) { _ in
+            openWindow(id: "main")
+            NSApplication.shared.activate(ignoringOtherApps: true)
+        }
     }
 }
 
@@ -21,24 +81,13 @@ struct NoSnitchApp: App {
         MenuBarExtra {
             MenuBarView(appState: appState)
         } label: {
-            let activeCount = appState.visibleActiveSessions.count
-            HStack(spacing: 3) {
-                Image(systemName: activeCount > 0 ? "eye.trianglebadge.exclamationmark.fill" : "shield.lefthalf.filled")
-                    .symbolRenderingMode(.hierarchical)
-                if activeCount > 0 {
-                    Text("\(activeCount)")
-                        .font(.caption2.monospacedDigit())
-                }
-            }
-            .onAppear {
-                appState.startIfNeeded()
-            }
+            MenuBarStatusLabel(appState: appState)
         }
         .menuBarExtraStyle(.window)
 
         Window("No Snitch", id: "main") {
             MainWindowView(appState: appState)
         }
-        .defaultSize(width: 980, height: 640)
+        .defaultSize(width: 1120, height: 720)
     }
 }

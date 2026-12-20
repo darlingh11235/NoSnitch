@@ -38,6 +38,7 @@ let package = Package(
             linkerSettings: [
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("AppKit"),
+                .linkedFramework("Charts"),
                 .linkedFramework("UserNotifications"),
             ]
         ),

@@ -68,7 +68,7 @@ final class SystemIntegrationService {
 
         let plist: [String: Any] = [
             "Label": "com.nosnitch.app",
-            "ProgramArguments": [execPath],
+            "ProgramArguments": [execPath, "--background"],
             "RunAtLoad": true,
             "KeepAlive": false,
             "ProcessType": "Interactive",

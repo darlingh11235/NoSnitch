@@ -32,6 +32,12 @@ cp "${MAIN_BIN}" "${CONTENTS}/MacOS/NoSnitch"
 cp "${HELPER_BIN}" "${CONTENTS}/Helpers/NoSnitchHelper"
 chmod 755 "${CONTENTS}/MacOS/NoSnitch" "${CONTENTS}/Helpers/NoSnitchHelper"
 
+if [[ ! -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
+    echo "==> Generating AppIcon.icns..."
+    swift "${ROOT_DIR}/scripts/generate_icon.swift" "${ROOT_DIR}/Resources"
+fi
+cp "${ROOT_DIR}/Resources/AppIcon.icns" "${CONTENTS}/Resources/AppIcon.icns"
+
 cat > "${CONTENTS}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -43,6 +49,8 @@ cat > "${CONTENTS}/Info.plist" <<EOF
     <string>${APP_NAME}</string>
     <key>CFBundleExecutable</key>
     <string>NoSnitch</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>${BUNDLE_ID}</string>
     <key>CFBundleInfoDictionaryVersion</key>

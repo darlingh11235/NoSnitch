@@ -27,10 +27,13 @@
 - **🧩 可选单向只读特权助手 (`NoSnitchHelper`)**
   - 保持 SIP 开启即可工作；默认以普通用户态运行。
   - 提供一键安装/卸载的可选 `LaunchDaemon` 后台助手，采用 **单向只读 Unix Domain Socket 遥测设计**（不接受任何来自客户端的控制或执行指令），用于补全系统级 `/Library/Application Support/com.apple.TCC/TCC.db`（录屏、完全磁盘访问、辅助功能、输入监控等全局授权）的监控。
-- **📊 三视图原生审计面板 + 纯本地存储**
-  - **实时状态与时间线**：实时占用计时卡片、多维筛选、事件详情检查器、一键跳转「系统设置 → 隐私与安全性」。
-  - **应用权限总览矩阵**：直观查看每个应用当前持有的全部 TCC 权限及最近一次实际调用时间。
-  - **规则与系统设置**：支持按权限类别配置桌面告警通知、应用通知白名单（静默记录不弹窗）、开机自启、90 天自动滚动保留，以及一键导出 **CSV / JSON** 审计报告。
+- **📊 Liquid Glass 四视图原生审计面板 + 灵动菜单栏控制舱**
+  - **macOS 26 原生 Liquid Glass 设计语言**：采用 `GlassEffectContainer` / `.glassEffect` 半透明折射层、环境极光底幕与细腻微动效（在 macOS 15 自动平滑回退至材质高光卡片），自适应深浅色主题。
+  - **态势总览仪表盘（Swift `Charts`）**：核心隐私指标 Bento 卡、24h / 7 天分时敏感权限趋势柱状图、高频调用应用排行与近期授权变更速览。
+  - **视觉时间轴审计流**：悬浮玻璃筛选舱、按日期分组的时间轨迹轴、占用时长进度条、悬停快捷静默/跳设置，以及右侧滑出式 Liquid Glass 详情抽屉。
+  - **双模应用权限矩阵**：支持一键切换「真·二维交叉矩阵表」（应用 × 11 类核心敏感权限网格横向对比）与「应用隐私卡片网格」，点击应用滑出完整权限与近期活动档案。
+  - **灵动菜单栏弹窗 + 专属琉璃图标**：顶栏动态传感器状态图标、呼吸灯实时硬件雷达卡、24h 微型活动火花图，以及内置「深空琉璃护盾 + 侦测之眼」多分辨率 `.icns` 图标。
+  - **规则与系统设置**：支持按权限类别配置桌面告警通知、从已发现应用一键加入通知白名单、开机自启、90 天滚动保留，以及导出 **CSV / JSON** 审计报告。
 
 ---
 
@@ -48,7 +51,7 @@ flowchart LR
 
     AGG["SessionAggregator\n(会话合并 · 归因升级 · 突发去重)"]
     DB[("本地 SQLite (WAL)\n~/Library/Application Support/NoSnitch")]
-    UI["SwiftUI 菜单栏 + 三视图主面板\n& UNUserNotification 告警"]
+    UI["Liquid Glass 菜单栏 + 四视图主面板\n(Swift Charts 总览 · 视觉时间轴 · 二维矩阵)"]
 
     CA --> AGG
     CMIO --> AGG
@@ -95,11 +98,14 @@ open "dist/No Snitch.app"
 ```text
 NoSnitch/
 ├── Package.swift                       # Swift 6 Package 定义
+├── Resources/
+│   └── AppIcon.icns                    # 专属深空琉璃护盾多分辨率图标
 ├── scripts/
+│   ├── generate_icon.swift             # CoreGraphics + ImageIO 矢量图标生成脚本
 │   └── build_app.sh                    # 原生 arm64 Release 编译与 .app 打包签名脚本
 └── Sources/
     ├── NoSnitchCore/                   # 核心库：数据模型、SQLite WAL、采集器、会话聚合、IPC、导出
-    ├── NoSnitch/                       # SwiftUI 菜单栏常驻应用与三视图独立审计窗口
+    ├── NoSnitch/                       # SwiftUI Liquid Glass 菜单栏应用与四视图审计窗口
     ├── NoSnitchHelper/                 # 可选单向只读 LaunchDaemon 特权助手
     └── NoSnitchSelfTest/               # 零外部依赖核心自测套件
 ```
