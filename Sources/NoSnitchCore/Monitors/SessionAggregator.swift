@@ -229,10 +229,11 @@ public actor SessionAggregator {
             ))
 
         case .tccCheck:
+            let kind: EventKind = logSignal.isPreflight ? .tccPreflight : .tccAccess
             // Coalesce bursty identical TCC checks within 15 seconds into a single row with rawEventCount++
             let burstKey = BurstKey(
                 bundleID: identity.bundleID,
-                rawService: logSignal.rawService,
+                rawService: "\(kind.rawValue)|\(logSignal.rawService)",
                 outcome: logSignal.outcome
             )
             if let prev = burstCache[burstKey],
@@ -247,7 +248,7 @@ public actor SessionAggregator {
 
             let event = PermissionEvent(
                 timestamp: logSignal.timestamp,
-                kind: .tccAccess,
+                kind: kind,
                 category: logSignal.category,
                 rawService: logSignal.rawService,
                 appBundleID: identity.bundleID,

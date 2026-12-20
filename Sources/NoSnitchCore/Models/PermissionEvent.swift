@@ -3,12 +3,14 @@ import Foundation
 public enum EventKind: String, Codable, Sendable, CaseIterable {
     case sensorSession
     case tccAccess
+    case tccPreflight
     case tccGrantChanged
 
     public var displayName: String {
         switch self {
         case .sensorSession: return "传感器会话"
         case .tccAccess: return "权限调用"
+        case .tccPreflight: return "状态预检"
         case .tccGrantChanged: return "授权变更"
         }
     }
@@ -29,7 +31,7 @@ public enum AccessOutcome: String, Codable, Sendable, CaseIterable {
         case .allowed: return "已允许"
         case .denied: return "已拒绝"
         case .revoked: return "已撤销"
-        case .unknown: return "未知"
+        case .unknown: return "未授权/仅探测"
         }
     }
 }

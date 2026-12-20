@@ -20,6 +20,7 @@ struct NoSnitchSelfTest {
             ("SQLiteDatabase WAL lifecycle, TCC diffing & pruning", testSQLiteLifecycleAndTCCDiffing),
             ("UnifiedLogParser TCC / locationd / ScreenCaptureKit", testUnifiedLogParser),
             ("SessionAggregator session merging & camera attribution", testSessionAggregatorMerging),
+            ("TCCTransactionCorrelator multi-line msgID & preflight accuracy", testTCCTransactionCorrelator),
             ("ExportService CSV escaping & ISO-8601 JSON", testExportCSVAndJSON),
         ]
 
@@ -162,6 +163,38 @@ struct NoSnitchSelfTest {
         ))
         try expect(stopEvt?.id == sessionID && stopEvt?.outcome == .ended, "ended session")
         try expect(abs((stopEvt?.durationSeconds ?? 0) - 120) < 0.01, "120s duration")
+    }
+
+    static func testTCCTransactionCorrelator() async throws {
+        let correlator = TCCTransactionCorrelator()
+
+        // Simulate ChatGPT Computer Use (`com.openai.sky.CUAService`, PID 550) sending a preflight status probe
+        // across 4 separate `com.apple.TCC` lines sharing `msgID=550.1191`, ending in `authValue=1` (Unknown / Not Determined).
+        let line1 = """
+        {"timestamp":"2026-12-20 17:19:35.100000+0800","subsystem":"com.apple.TCC","processID":550,"processImagePath":"/Applications/ChatGPT.app/Contents/MacOS/CUAService","eventMessage":"SEND: 0/7 synchronous to com.apple.tccd: request: msgID=550.1191, function=TCCAccessRequest, service=kTCCServiceReminders,"}
+        """
+        let line2 = """
+        {"timestamp":"2026-12-20 17:19:35.101000+0800","subsystem":"com.apple.TCC","processID":188,"processImagePath":"/System/Library/PrivateFrameworks/TCC.framework/Support/tccd","eventMessage":"AUTHREQ_ATTRIBUTION: msgID=550.1191, attribution={accessing={TCCDProcess: identifier=com.openai.sky.CUAService, pid=550, auid=501, euid=501, binary_path=/Applications/ChatGPT.app/Contents/MacOS/CUAService}}"}
+        """
+        let line3 = """
+        {"timestamp":"2026-12-20 17:19:35.101500+0800","subsystem":"com.apple.TCC","processID":188,"processImagePath":"/System/Library/PrivateFrameworks/TCC.framework/Support/tccd","eventMessage":"AUTHREQ_CTX: msgID=550.1191, function=TCCAccessRequest, service=kTCCServiceReminders, preflight=yes, query=1"}
+        """
+        let line4 = """
+        {"timestamp":"2026-12-20 17:19:35.102000+0800","subsystem":"com.apple.TCC","processID":188,"processImagePath":"/System/Library/PrivateFrameworks/TCC.framework/Support/tccd","eventMessage":"AUTHREQ_RESULT: msgID=550.1191, authValue=1, authReason=5, authVersion=1, desired_auth=2, error=(null),"}
+        """
+
+        try expect(correlator.ingest(ndjsonLine: line1).isEmpty, "SEND alone must wait for verdict")
+        try expect(correlator.ingest(ndjsonLine: line2).isEmpty, "ATTRIBUTION alone must wait for verdict")
+        try expect(correlator.ingest(ndjsonLine: line3).isEmpty, "CTX alone must wait for verdict")
+        let resolved = correlator.ingest(ndjsonLine: line4)
+        try expect(resolved.count == 1, "Must emit exactly 1 deduplicated signal for msgID=550.1191")
+        try expect(resolved[0].bundleID == "com.openai.sky.CUAService", "Must attribute CUAService")
+        try expect(resolved[0].category == .reminders, "Must map Reminders")
+        try expect(resolved[0].isPreflight == true, "Must mark preflight=yes")
+        try expect(resolved[0].outcome == .unknown, "authValue=1 MUST be .unknown, NEVER .allowed!")
+
+        // Trailing duplicate line for same msgID must be ignored (no x3 inflation)
+        try expect(correlator.ingest(ndjsonLine: line1).isEmpty, "Completed msgID must not re-emit")
     }
 
     static func testExportCSVAndJSON() async throws {

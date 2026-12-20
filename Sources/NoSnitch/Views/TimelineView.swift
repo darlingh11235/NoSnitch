@@ -195,11 +195,11 @@ struct TimelineAuditView: View {
                     )
 
                     GlassCapsuleToggle(
-                        title: "原始明细",
+                        title: "预检与原始明细",
                         symbol: "waveform",
                         isOn: $appState.showRawEvents,
                         tint: .nsViolet,
-                        helpText: "展开被聚合的底层高频 TCC 校验明细"
+                        helpText: "展开应用后台静默权限状态预检（preflight）与高频 TCC 校验明细"
                     )
 
                     Menu {

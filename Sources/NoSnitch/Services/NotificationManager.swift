@@ -51,6 +51,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         case .tccAccess:
             content.title = "\(event.appName) 请求访问\(event.category.displayName)"
             content.body = "结果：\(event.outcome.displayName) · \(event.rawService)"
+        case .tccPreflight:
+            return
         }
         content.sound = .default
         content.categoryIdentifier = "NOSNITCH_ALERT"

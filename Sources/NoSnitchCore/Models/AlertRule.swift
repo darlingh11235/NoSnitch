@@ -64,8 +64,14 @@ public struct AppSettings: Codable, Sendable, Equatable {
         case .sensorSession:
             return event.outcome == .active && notifiedCategories.contains(event.category)
         case .tccAccess:
-            return notifiedCategories.contains(event.category)
+            return outcomeIsConfirmedAllow(event.outcome) && notifiedCategories.contains(event.category)
+        case .tccPreflight:
+            return false
         }
+    }
+
+    private func outcomeIsConfirmedAllow(_ outcome: AccessOutcome) -> Bool {
+        outcome == .allowed || outcome == .active
     }
 }
 

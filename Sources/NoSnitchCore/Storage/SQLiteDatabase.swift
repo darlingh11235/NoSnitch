@@ -114,6 +114,20 @@ public actor SQLiteDatabase {
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            -- Repair historical outgoing XPC SEND / preflight rows previously misclassified as allowed tccAccess
+            UPDATE events
+            SET kind = 'tccPreflight',
+                outcome = 'unknown'
+            WHERE kind = 'tccAccess'
+              AND outcome = 'allowed'
+              AND (
+                  details LIKE 'SEND:%synchronous to com.apple.tccd%'
+                  OR details LIKE 'AUTHREQ_CTX:%'
+                  OR details LIKE '%preflight=yes%'
+                  OR details LIKE '%preflight=true%'
+                  OR details LIKE '%preflight=1%'
+              );
             """)
     }
 
@@ -215,7 +229,8 @@ public actor SQLiteDatabase {
             clauses.append("is_system_process = 0")
         }
         if !filter.includeRawTCCAccess {
-            clauses.append("(kind != 'tccAccess' OR category NOT IN ('camera', 'microphone', 'screenRecording'))")
+            clauses.append("kind != 'tccPreflight'")
+            clauses.append("(kind != 'tccAccess' OR (outcome != 'unknown' AND category NOT IN ('camera', 'microphone', 'screenRecording')))")
         }
         if let category = filter.category {
             clauses.append("category = ?")
@@ -582,7 +597,12 @@ public actor SQLiteDatabase {
 
     private func fetchUsageStatsByBundle() throws -> [String: (lastUsed: Date, count: Int)] {
         guard let db else { return [:] }
-        let sql = "SELECT app_bundle_id, MAX(timestamp), COUNT(*) FROM events GROUP BY app_bundle_id;"
+        let sql = """
+            SELECT app_bundle_id, MAX(timestamp), COUNT(*)
+            FROM events
+            WHERE kind != 'tccPreflight' AND outcome != 'unknown'
+            GROUP BY app_bundle_id;
+            """
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             throw DatabaseError.prepareFailed(String(cString: sqlite3_errmsg(db)))
@@ -611,6 +631,7 @@ public actor SQLiteDatabase {
         let sql = """
             SELECT app_bundle_id, category, MAX(raw_service), MAX(CASE WHEN outcome != 'denied' THEN 1 ELSE 0 END), MAX(timestamp)
             FROM events
+            WHERE kind != 'tccPreflight' AND outcome != 'unknown'
             GROUP BY app_bundle_id, category;
             """
         var stmt: OpaquePointer?
