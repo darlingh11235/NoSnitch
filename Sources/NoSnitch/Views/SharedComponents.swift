@@ -100,64 +100,14 @@ extension AppPermissionSummary {
 
 // MARK: - Native AppKit Behind-Window Smoked Glass Vibrancy + Window Transparency Configurator
 
-/// Configures the hosting `NSWindow` for full-bleed transparent titlebar and genuine behind-window desktop blur.
-/// Automatically switches to an opaque deep smoked surface during macOS Full Screen Space transitions so
-/// WindowServer does not stall recompositing behind-window desktop vibrancy over an empty fullscreen Space.
+/// Configures the hosting `NSWindow` for full-bleed transparent titlebar and smooth wide-radius behind-window blur,
+/// ensuring underlying windows/icons diffuse cleanly without dark blotches and `NSGlassEffectView` rims gleam brightly.
 struct TransparentGlassWindowConfigurator: NSViewRepresentable {
     var isMenuBarPopover: Bool = false
 
     @MainActor
     final class Coordinator {
         var configuredWindowNumber: Int?
-        nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
-
-        func attachFullScreenObservers(to window: NSWindow, effectView: NSVisualEffectView) {
-            removeObservers()
-            let nc = NotificationCenter.default
-            let deepBg = NSColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 1.0)
-
-            let willEnter = nc.addObserver(
-                forName: NSWindow.willEnterFullScreenNotification,
-                object: window,
-                queue: .main
-            ) { [weak window, weak effectView] _ in
-                MainActor.assumeIsolated {
-                    effectView?.isHidden = true
-                    window?.backgroundColor = deepBg
-                    window?.isOpaque = true
-                }
-            }
-
-            let didExit = nc.addObserver(
-                forName: NSWindow.didExitFullScreenNotification,
-                object: window,
-                queue: .main
-            ) { [weak window, weak effectView] _ in
-                MainActor.assumeIsolated {
-                    window?.isOpaque = false
-                    window?.backgroundColor = .clear
-                    effectView?.isHidden = false
-                    effectView?.state = .active
-                }
-            }
-
-            observers = [willEnter, didExit]
-        }
-
-        func removeObservers() {
-            let nc = NotificationCenter.default
-            for token in observers {
-                nc.removeObserver(token)
-            }
-            observers.removeAll()
-        }
-
-        deinit {
-            let tokens = observers
-            for token in tokens {
-                NotificationCenter.default.removeObserver(token)
-            }
-        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -166,7 +116,7 @@ struct TransparentGlassWindowConfigurator: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let effectView = NSVisualEffectView()
-        effectView.material = .hudWindow
+        effectView.material = .underWindowBackground
         effectView.blendingMode = .behindWindow
         effectView.state = .active
         effectView.appearance = NSAppearance(named: .darkAqua)
@@ -192,16 +142,9 @@ struct TransparentGlassWindowConfigurator: NSViewRepresentable {
         guard coordinator.configuredWindowNumber != window.windowNumber else { return }
         coordinator.configuredWindowNumber = window.windowNumber
 
-        let isFullScreen = window.styleMask.contains(.fullScreen)
         window.appearance = NSAppearance(named: .darkAqua)
-        if isFullScreen {
-            window.isOpaque = true
-            window.backgroundColor = NSColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 1.0)
-            effectView.isHidden = true
-        } else {
-            window.isOpaque = false
-            window.backgroundColor = .clear
-        }
+        window.isOpaque = false
+        window.backgroundColor = .clear
 
         if !isMenuBarPopover {
             window.titleVisibility = .hidden
@@ -209,8 +152,37 @@ struct TransparentGlassWindowConfigurator: NSViewRepresentable {
             window.titlebarSeparatorStyle = .none
             window.styleMask.insert(.fullSizeContentView)
             window.isMovableByWindowBackground = true
-            coordinator.attachFullScreenObservers(to: window, effectView: effectView)
         }
+    }
+}
+
+/// Proper layer-backed NSView (`wantsUpdateLayer = true`) so AppKit never clears or glitches `layer.contents`
+/// across fullscreen Space transitions or display scale changes.
+private final class CausticBackdropNSView: NSView {
+    var causticImage: CGImage? {
+        didSet { needsDisplay = true }
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        layer.isOpaque = false
+        layer.backgroundColor = nil
+        layer.contentsGravity = .resize
+        layer.minificationFilter = .trilinear
+        layer.magnificationFilter = .trilinear
+        layer.contents = causticImage
     }
 }
 
@@ -230,30 +202,24 @@ private struct PreRenderedCausticLayerView: NSViewRepresentable {
         Coordinator()
     }
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        view.wantsLayer = true
-        if let layer = view.layer {
-            layer.contentsGravity = .resize
-            layer.minificationFilter = .trilinear
-            layer.magnificationFilter = .trilinear
-            layer.contents = hasActiveSensors ? Self.alertCausticImage : Self.normalCausticImage
-        }
+    func makeNSView(context: Context) -> CausticBackdropNSView {
+        let view = CausticBackdropNSView()
+        view.causticImage = hasActiveSensors ? Self.alertCausticImage : Self.normalCausticImage
         context.coordinator.lastAlertState = hasActiveSensors
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    func updateNSView(_ nsView: CausticBackdropNSView, context: Context) {
         guard context.coordinator.lastAlertState != hasActiveSensors else { return }
         context.coordinator.lastAlertState = hasActiveSensors
-        guard let layer = nsView.layer else { return }
-
         let target = hasActiveSensors ? Self.alertCausticImage : Self.normalCausticImage
-        let transition = CATransition()
-        transition.type = .fade
-        transition.duration = 0.45
-        layer.add(transition, forKey: "causticFade")
-        layer.contents = target
+        if let layer = nsView.layer {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = 0.45
+            layer.add(transition, forKey: "causticFade")
+        }
+        nsView.causticImage = target
     }
 
     private static func renderCausticImage(alerting: Bool) -> CGImage? {
@@ -273,8 +239,9 @@ private struct PreRenderedCausticLayerView: NSViewRepresentable {
         let w = CGFloat(width)
         let h = CGFloat(height)
 
-        // Subtle dark smoked veil (semi-transparent so desktop wallpaper bleeds through in windowed mode)
-        ctx.setFillColor(CGColor(red: 0.04, green: 0.06, blue: 0.11, alpha: 0.54))
+        // Deep smoked obsidian veil (`alpha: 0.78`) — blocks underlying icon/window blotches while
+        // letting subtle ambient wallpaper color breathe through and keeping glass rims razor-sharp.
+        ctx.setFillColor(CGColor(red: 0.04, green: 0.055, blue: 0.10, alpha: 0.78))
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
 
         func drawOrb(center: CGPoint, radius: CGFloat, stops: [(CGColor, CGFloat)]) {
@@ -291,13 +258,13 @@ private struct PreRenderedCausticLayerView: NSViewRepresentable {
             )
         }
 
-        // CoreGraphics origin is bottom-left; top-left is y ~ 0.82 * h
+        // CoreGraphics origin is bottom-left; top-left is y ~ 0.80 * h
         let primaryRGB: (CGFloat, CGFloat, CGFloat) = alerting ? (1.00, 0.68, 0.20) : (0.22, 0.80, 1.00)
         drawOrb(
             center: CGPoint(x: w * 0.26, y: h * 0.80),
-            radius: w * 0.45,
+            radius: w * 0.46,
             stops: [
-                (CGColor(red: primaryRGB.0, green: primaryRGB.1, blue: primaryRGB.2, alpha: 0.24), 0.0),
+                (CGColor(red: primaryRGB.0, green: primaryRGB.1, blue: primaryRGB.2, alpha: 0.22), 0.0),
                 (CGColor(red: primaryRGB.0, green: primaryRGB.1, blue: primaryRGB.2, alpha: 0.06), 0.52),
                 (CGColor(red: primaryRGB.0, green: primaryRGB.1, blue: primaryRGB.2, alpha: 0.0), 1.0),
             ]
@@ -308,8 +275,8 @@ private struct PreRenderedCausticLayerView: NSViewRepresentable {
             center: CGPoint(x: w * 0.78, y: h * 0.22),
             radius: w * 0.48,
             stops: [
-                (CGColor(red: 0.64, green: 0.46, blue: 1.00, alpha: 0.22), 0.0),
-                (CGColor(red: 0.22, green: 0.30, blue: 0.88, alpha: 0.07), 0.55),
+                (CGColor(red: 0.64, green: 0.46, blue: 1.00, alpha: 0.20), 0.0),
+                (CGColor(red: 0.22, green: 0.30, blue: 0.88, alpha: 0.06), 0.55),
                 (CGColor(red: 0.22, green: 0.30, blue: 0.88, alpha: 0.0), 1.0),
             ]
         )
@@ -319,7 +286,7 @@ private struct PreRenderedCausticLayerView: NSViewRepresentable {
             center: CGPoint(x: w * 0.66, y: h * 0.68),
             radius: w * 0.32,
             stops: [
-                (CGColor(red: 0.18, green: 0.90, blue: 0.64, alpha: 0.14), 0.0),
+                (CGColor(red: 0.18, green: 0.90, blue: 0.64, alpha: 0.12), 0.0),
                 (CGColor(red: 0.18, green: 0.90, blue: 0.64, alpha: 0.0), 1.0),
             ]
         )

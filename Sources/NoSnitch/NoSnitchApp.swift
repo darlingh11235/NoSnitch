@@ -87,6 +87,7 @@ struct NoSnitchApp: App {
         Window("No Snitch", id: "audit") {
             MainWindowView(appState: appState)
         }
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
     }
 }
