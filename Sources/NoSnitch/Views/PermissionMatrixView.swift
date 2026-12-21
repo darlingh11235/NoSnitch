@@ -51,67 +51,74 @@ private struct MatrixColumnSpec: Identifiable {
 
 struct PermissionMatrixView: View {
     @Bindable var appState: AppState
+    @State private var isNarrowViewport = false
+
+    private let naturalTableMinWidth: CGFloat = 820
 
     var body: some View {
-        GeometryReader { geo in
-            let naturalTableMinWidth: CGFloat = 820
-            let needsHorizontalScroll = appState.matrixMode == .crossGrid && geo.size.width < (naturalTableMinWidth + 40)
+        let needsHorizontalScroll = appState.matrixMode == .crossGrid && isNarrowViewport
 
-            ScrollView(needsHorizontalScroll ? [.vertical, .horizontal] : [.vertical]) {
-                if appState.filteredAppSummaries.isEmpty {
-                    if !appState.hasFullDiskAccess && appState.appSummaries.isEmpty {
-                        fdaPromptEmptyState
-                            .frame(minWidth: geo.size.width - 40)
-                            .padding(.top, 70)
-                    } else {
-                        emptyFilteredState
-                            .frame(minWidth: geo.size.width - 40)
-                            .padding(.top, 80)
-                    }
+        ScrollView(needsHorizontalScroll ? [.vertical, .horizontal] : [.vertical]) {
+            if appState.filteredAppSummaries.isEmpty {
+                if !appState.hasFullDiskAccess && appState.appSummaries.isEmpty {
+                    fdaPromptEmptyState
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 70)
                 } else {
-                    Group {
-                        switch appState.matrixMode {
-                        case .crossGrid:
-                            crossMatrixContent(needsHorizontalScroll: needsHorizontalScroll, minWidth: naturalTableMinWidth)
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        case .cards:
-                            privacyCardsGridContent
-                                .transition(.opacity.combined(with: .scale(scale: 0.985)))
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .animation(.bouncy(duration: 0.34, extraBounce: 0.05), value: appState.matrixMode)
+                    emptyFilteredState
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 80)
                 }
-            }
-            .scrollContentBackground(.hidden)
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .safeAreaBar(edge: .top) {
-                VStack(spacing: 8) {
-                    floatingTopControlPods
-                    if appState.matrixMode == .crossGrid && !appState.filteredAppSummaries.isEmpty && !needsHorizontalScroll {
-                        floatingColumnHeaderPod
+            } else {
+                Group {
+                    switch appState.matrixMode {
+                    case .crossGrid:
+                        crossMatrixContent(needsHorizontalScroll: needsHorizontalScroll, minWidth: naturalTableMinWidth)
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    case .cards:
+                        privacyCardsGridContent
+                            .transition(.opacity.combined(with: .scale(scale: 0.985)))
                     }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 36)
-                .padding(.bottom, 6)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+                .animation(.bouncy(duration: 0.34, extraBounce: 0.05), value: appState.matrixMode)
             }
-            .safeAreaBar(edge: .trailing) {
-                GlassEffectContainer(spacing: 12) {
-                    if let summary = appState.selectedAppSummary {
-                        appPrivacyGlassDrawer(summary)
-                            .frame(width: 344)
-                            .padding(.top, 36)
-                            .padding(.bottom, 14)
-                            .padding(.trailing, 16)
-                            .glassEffectTransition(.materialize)
-                    }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width < (naturalTableMinWidth + 40)
+        } action: { narrow in
+            if isNarrowViewport != narrow {
+                isNarrowViewport = narrow
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .safeAreaBar(edge: .top) {
+            VStack(spacing: 8) {
+                floatingTopControlPods
+                if appState.matrixMode == .crossGrid && !appState.filteredAppSummaries.isEmpty && !needsHorizontalScroll {
+                    floatingColumnHeaderPod
                 }
             }
-            .animation(.bouncy(duration: 0.36, extraBounce: 0.06), value: appState.selectedAppSummary?.id)
+            .padding(.horizontal, 20)
+            .padding(.top, 36)
+            .padding(.bottom, 6)
         }
+        .safeAreaBar(edge: .trailing) {
+            GlassEffectContainer(spacing: 12) {
+                if let summary = appState.selectedAppSummary {
+                    appPrivacyGlassDrawer(summary)
+                        .frame(width: 344)
+                        .padding(.top, 36)
+                        .padding(.bottom, 14)
+                        .padding(.trailing, 16)
+                        .glassEffectTransition(.materialize)
+                }
+            }
+        }
+        .animation(.bouncy(duration: 0.36, extraBounce: 0.06), value: appState.selectedAppSummary?.id)
     }
 
     // MARK: - 1. Floating Liquid Glass Top Control Pods (Zero Wrapping, Zero Text Blur!)
@@ -266,7 +273,7 @@ struct PermissionMatrixView: View {
                         padding: 0,
                         density: .clear
                     ) {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(appState.filteredAppSummaries.enumerated()), id: \.element.id) { idx, summary in
                         CrossMatrixGlassRow(
                             summary: summary,

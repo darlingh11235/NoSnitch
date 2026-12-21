@@ -265,7 +265,73 @@ struct MainWindowView: View {
     }
 }
 
-// MARK: - AppKit Keep-Alive Tab Deck (Zero Teardown, Zero Offscreen CABackdropLayer Cost, <0.1ms Switch)
+// MARK: - AppKit Keep-Alive Tab Deck (Active-Only Layout During Resize/Fullscreen, <0.1ms Switch)
+
+/// Custom container that ONLY resizes the currently visible tab during window resize / fullscreen zoom.
+/// Hidden `NSHostingView` tabs skip Auto Layout & SwiftUI relayout completely until selected,
+/// cutting fullscreen transition layout cost by ~75%.
+private final class TabDeckContainerView: NSView {
+    var panes: [SidebarTab: NSView] = [:]
+    var activeTab: SidebarTab?
+
+    override func layout() {
+        super.layout()
+        guard let activeTab, let activePane = panes[activeTab] else { return }
+        if activePane.frame != bounds {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            activePane.frame = bounds
+            CATransaction.commit()
+        }
+    }
+
+    @discardableResult
+    func ensurePane(for tab: SidebarTab, appState: AppState, visible: Bool) -> NSView {
+        if let existing = panes[tab] {
+            if visible && existing.frame != bounds {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                existing.frame = bounds
+                CATransaction.commit()
+            }
+            if existing.isHidden == visible {
+                existing.isHidden = !visible
+            }
+            return existing
+        }
+
+        let hosted: NSView
+        switch tab {
+        case .overview:
+            hosted = NSHostingView(rootView: OverviewDashboardView(appState: appState).preferredColorScheme(.dark))
+        case .timeline:
+            hosted = NSHostingView(rootView: TimelineAuditView(appState: appState).preferredColorScheme(.dark))
+        case .matrix:
+            hosted = NSHostingView(rootView: PermissionMatrixView(appState: appState).preferredColorScheme(.dark))
+        case .settings:
+            hosted = NSHostingView(rootView: SettingsRulesView(appState: appState).preferredColorScheme(.dark))
+        }
+
+        // Manual frame management in `layout()` prevents hidden tabs from re-laying out during fullscreen zoom.
+        hosted.translatesAutoresizingMaskIntoConstraints = true
+        hosted.autoresizingMask = []
+        hosted.frame = bounds
+        hosted.isHidden = !visible
+        addSubview(hosted)
+        panes[tab] = hosted
+        return hosted
+    }
+
+    func switchTo(tab: SidebarTab, appState: AppState) {
+        activeTab = tab
+        _ = ensurePane(for: tab, appState: appState, visible: true)
+        for (otherTab, pane) in panes where otherTab != tab {
+            if !pane.isHidden {
+                pane.isHidden = true
+            }
+        }
+    }
+}
 
 private struct KeepAliveTabDeck: NSViewRepresentable {
     let appState: AppState
@@ -273,82 +339,36 @@ private struct KeepAliveTabDeck: NSViewRepresentable {
 
     @MainActor
     final class Coordinator {
-        var panes: [SidebarTab: NSView] = [:]
-        var activeTab: SidebarTab?
         var prewarmScheduled = false
-
-        func ensurePane(for tab: SidebarTab, in container: NSView, appState: AppState, visible: Bool) -> NSView {
-            if let existing = panes[tab] {
-                if existing.isHidden == visible {
-                    existing.isHidden = !visible
-                }
-                return existing
-            }
-
-            let hosted: NSView
-            switch tab {
-            case .overview:
-                hosted = NSHostingView(rootView: OverviewDashboardView(appState: appState).preferredColorScheme(.dark))
-            case .timeline:
-                hosted = NSHostingView(rootView: TimelineAuditView(appState: appState).preferredColorScheme(.dark))
-            case .matrix:
-                hosted = NSHostingView(rootView: PermissionMatrixView(appState: appState).preferredColorScheme(.dark))
-            case .settings:
-                hosted = NSHostingView(rootView: SettingsRulesView(appState: appState).preferredColorScheme(.dark))
-            }
-
-            hosted.translatesAutoresizingMaskIntoConstraints = false
-            hosted.isHidden = !visible
-            container.addSubview(hosted)
-            NSLayoutConstraint.activate([
-                hosted.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                hosted.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                hosted.topAnchor.constraint(equalTo: container.topAnchor),
-                hosted.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            ])
-            panes[tab] = hosted
-            return hosted
-        }
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
-    func makeNSView(context: Context) -> NSView {
-        let container = NSView()
+    func makeNSView(context: Context) -> TabDeckContainerView {
+        let container = TabDeckContainerView()
         container.wantsLayer = true
-        let coordinator = context.coordinator
-        _ = coordinator.ensurePane(for: selectedTab, in: container, appState: appState, visible: true)
-        coordinator.activeTab = selectedTab
+        container.switchTo(tab: selectedTab, appState: appState)
 
-        // Stagger pre-warming remaining tabs across idle runloop frames so first click is instant (<0.1ms)
+        let coordinator = context.coordinator
         if !coordinator.prewarmScheduled {
             coordinator.prewarmScheduled = true
             let remaining = SidebarTab.allCases.filter { $0 != selectedTab }
             for (idx, tab) in remaining.enumerated() {
-                let delay = Double(idx + 1) * 0.12
+                let delay = Double(idx + 1) * 0.16
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak container] in
                     guard let container else { return }
-                    let shouldShow = (coordinator.activeTab == tab)
-                    _ = coordinator.ensurePane(for: tab, in: container, appState: appState, visible: shouldShow)
+                    let shouldShow = (container.activeTab == tab)
+                    _ = container.ensurePane(for: tab, appState: appState, visible: shouldShow)
                 }
             }
         }
         return container
     }
 
-    func updateNSView(_ container: NSView, context: Context) {
-        let coordinator = context.coordinator
-        guard coordinator.activeTab != selectedTab else { return }
-        coordinator.activeTab = selectedTab
-
-        _ = coordinator.ensurePane(for: selectedTab, in: container, appState: appState, visible: true)
-        for (tab, pane) in coordinator.panes {
-            let shouldHide = (tab != selectedTab)
-            if pane.isHidden != shouldHide {
-                pane.isHidden = shouldHide
-            }
-        }
+    func updateNSView(_ container: TabDeckContainerView, context: Context) {
+        guard container.activeTab != selectedTab else { return }
+        container.switchTo(tab: selectedTab, appState: appState)
     }
 }

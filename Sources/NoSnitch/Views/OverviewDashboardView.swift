@@ -419,6 +419,7 @@ struct OverviewDashboardView: View {
                         }
                     }
                     .frame(height: 158)
+                    .transaction { $0.animation = nil }
 
                     if totalInChart == 0 {
                         Text("当前统计窗口内尚无敏感调用波动")
@@ -496,17 +497,15 @@ struct OverviewDashboardView: View {
                                                 .foregroundStyle(.white.opacity(0.75))
                                         }
 
-                                        GeometryReader { geo in
-                                            let ratio = max(0.06, CGFloat(item.eventCount) / CGFloat(maxCount))
-                                            let barColor = item.categories.first?.tintColor ?? .nsCyan
-                                            ZStack(alignment: .leading) {
-                                                Capsule()
-                                                    .fill(Color.white.opacity(0.09))
-                                                Capsule()
-                                                    .fill(barColor.gradient)
-                                                    .frame(width: geo.size.width * ratio)
-                                                    .shadow(color: barColor.opacity(0.45), radius: 3)
-                                            }
+                                        let ratio = max(0.06, min(1.0, CGFloat(item.eventCount) / CGFloat(maxCount)))
+                                        let barColor = item.categories.first?.tintColor ?? .nsCyan
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(Color.white.opacity(0.09))
+                                            Capsule()
+                                                .fill(barColor.gradient)
+                                                .scaleEffect(x: ratio, y: 1, anchor: .leading)
+                                                .shadow(color: barColor.opacity(0.45), radius: 3)
                                         }
                                         .frame(height: 5)
                                     }
@@ -566,14 +565,12 @@ struct OverviewDashboardView: View {
                                         .frame(width: 92, alignment: .leading)
                                         .lineLimit(1)
 
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            Capsule()
-                                                .fill(Color.white.opacity(0.09))
-                                            Capsule()
-                                                .fill(metric.category.tintColor.gradient)
-                                                .frame(width: max(6, geo.size.width * CGFloat(metric.share)))
-                                        }
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(Color.white.opacity(0.09))
+                                        Capsule()
+                                            .fill(metric.category.tintColor.gradient)
+                                            .scaleEffect(x: max(0.04, min(1.0, CGFloat(metric.share))), y: 1, anchor: .leading)
                                     }
                                     .frame(height: 5.5)
 

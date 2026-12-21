@@ -17,7 +17,7 @@ struct TimelineAuditView: View {
                 emptyTimelineView
                     .padding(.top, 90)
             } else {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 5) {
                     if let bundleFilter = appState.selectedBundleFilter {
                         HStack(spacing: 8) {
                             AppIconView(bundleID: bundleFilter, path: nil, size: 18)
@@ -43,10 +43,42 @@ struct TimelineAuditView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .glassEffect(.clear, in: Capsule())
+                        .padding(.bottom, 8)
                     }
 
                     ForEach(appState.cachedTimelineSections) { section in
-                        VStack(alignment: .leading, spacing: 10) {
+                        Section {
+                            ForEach(Array(section.events.enumerated()), id: \.element.id) { idx, event in
+                                TimelineTrackEventRow(
+                                    event: event,
+                                    isFirst: idx == 0,
+                                    isLast: idx == section.events.count - 1,
+                                    isSelected: appState.selectedEvent?.id == event.id,
+                                    isMuted: appState.settings.mutedBundleIDs.contains(event.appBundleID),
+                                    onSelect: {
+                                        withAnimation(.bouncy(duration: 0.34, extraBounce: 0.06)) {
+                                            if appState.selectedEvent?.id == event.id {
+                                                appState.selectedEvent = nil
+                                            } else {
+                                                appState.selectedEvent = event
+                                            }
+                                        }
+                                    },
+                                    onToggleMute: {
+                                        appState.toggleMute(bundleID: event.appBundleID)
+                                    },
+                                    onOpenSettings: {
+                                        SystemIntegrationService.shared.openSystemSettings(for: event.category)
+                                    },
+                                    onRevealFinder: {
+                                        SystemIntegrationService.shared.revealAppInFinder(path: event.appPath)
+                                    },
+                                    onFocusApp: {
+                                        appState.openAppInMatrix(bundleID: event.appBundleID)
+                                    }
+                                )
+                            }
+                        } header: {
                             HStack(spacing: 8) {
                                 Image(systemName: "calendar.badge.clock")
                                     .font(.system(size: 11, weight: .semibold))
@@ -60,41 +92,11 @@ struct TimelineAuditView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 5)
-                            .glassEffect(.regular, in: Capsule())
+                            .background(Color.white.opacity(0.08), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
                             .padding(.leading, 6)
-
-                            VStack(spacing: 5) {
-                                ForEach(Array(section.events.enumerated()), id: \.element.id) { idx, event in
-                                    TimelineTrackEventRow(
-                                        event: event,
-                                        isFirst: idx == 0,
-                                        isLast: idx == section.events.count - 1,
-                                        isSelected: appState.selectedEvent?.id == event.id,
-                                        isMuted: appState.settings.mutedBundleIDs.contains(event.appBundleID),
-                                        onSelect: {
-                                            withAnimation(.bouncy(duration: 0.34, extraBounce: 0.06)) {
-                                                if appState.selectedEvent?.id == event.id {
-                                                    appState.selectedEvent = nil
-                                                } else {
-                                                    appState.selectedEvent = event
-                                                }
-                                            }
-                                        },
-                                        onToggleMute: {
-                                            appState.toggleMute(bundleID: event.appBundleID)
-                                        },
-                                        onOpenSettings: {
-                                            SystemIntegrationService.shared.openSystemSettings(for: event.category)
-                                        },
-                                        onRevealFinder: {
-                                            SystemIntegrationService.shared.revealAppInFinder(path: event.appPath)
-                                        },
-                                        onFocusApp: {
-                                            appState.openAppInMatrix(bundleID: event.appBundleID)
-                                        }
-                                    )
-                                }
-                            }
+                            .padding(.top, 10)
+                            .padding(.bottom, 5)
                         }
                     }
                 }
