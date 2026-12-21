@@ -12,6 +12,7 @@ public actor SessionAggregator {
         var session: ActiveSensorSession
         let rawService: String
         var deviceName: String?
+        var sessionToken: String?
         var lastHeartbeat: Date
     }
 
@@ -43,6 +44,23 @@ public actor SessionAggregator {
 
     /// Processes a hardware sensor start/stop signal (CoreAudio / CoreMediaIO).
     public func ingest(sensorSignal: SensorSignal) async -> PermissionEvent? {
+        // On `.stopped`, match by immutable `sessionToken` or `pid` BEFORE re-resolving identity!
+        // Processes have often exited by the time CoreAudio emits stop, so re-resolving would yield a different key.
+        if sensorSignal.state == .stopped {
+            if let token = sensorSignal.sessionToken,
+               let matchedKey = activeSessions.first(where: { $0.value.sessionToken == token })?.key
+            {
+                return closeSession(forKey: matchedKey, at: sensorSignal.timestamp)
+            }
+            if let pid = sensorSignal.pid, pid > 0,
+               let matchedKey = activeSessions.first(where: {
+                   $0.key.category == sensorSignal.category && $0.value.session.pid == pid
+               })?.key
+            {
+                return closeSession(forKey: matchedKey, at: sensorSignal.timestamp)
+            }
+        }
+
         let identity = await resolveIdentity(
             pid: sensorSignal.pid,
             bundleID: sensorSignal.bundleID,
@@ -72,8 +90,20 @@ public actor SessionAggregator {
 
         switch sensorSignal.state {
         case .started:
+            // Deduplicate by sessionToken or SessionKey
+            if let token = sensorSignal.sessionToken,
+               let existingKey = activeSessions.first(where: { $0.value.sessionToken == token })?.key,
+               var existing = activeSessions[existingKey]
+            {
+                existing.lastHeartbeat = sensorSignal.timestamp
+                activeSessions[existingKey] = existing
+                return nil
+            }
             if var existing = activeSessions[key] {
                 existing.lastHeartbeat = sensorSignal.timestamp
+                if existing.sessionToken == nil {
+                    existing.sessionToken = sensorSignal.sessionToken
+                }
                 activeSessions[key] = existing
                 return nil
             }
@@ -97,6 +127,7 @@ public actor SessionAggregator {
                 session: session,
                 rawService: rawService,
                 deviceName: sensorSignal.deviceName,
+                sessionToken: sensorSignal.sessionToken,
                 lastHeartbeat: sensorSignal.timestamp
             )
 
@@ -118,7 +149,7 @@ public actor SessionAggregator {
             )
 
         case .stopped:
-            // Try exact key first; for camera device-level stop, fall back to any active session of that category/device
+            // Try exact key first; for device-level stop, fall back to any active session of that category/device
             let matchedKey: SessionKey?
             if activeSessions[key] != nil {
                 matchedKey = key
@@ -131,30 +162,35 @@ public actor SessionAggregator {
                 matchedKey = nil
             }
 
-            guard let matchedKey, let entry = activeSessions.removeValue(forKey: matchedKey) else {
-                return nil
-            }
-
-            let duration = max(0, sensorSignal.timestamp.timeIntervalSince(entry.session.startedAt))
-            let detail = entry.deviceName.map { "设备：\($0)" } ?? "传感器已关闭"
-            return PermissionEvent(
-                id: entry.eventID,
-                timestamp: entry.session.startedAt,
-                endTimestamp: sensorSignal.timestamp,
-                durationSeconds: duration,
-                kind: .sensorSession,
-                category: entry.session.category,
-                rawService: entry.rawService,
-                appBundleID: entry.session.appBundleID,
-                appName: entry.session.appName,
-                appPath: entry.session.appPath,
-                pid: entry.session.pid,
-                isSystemProcess: entry.session.isSystemProcess,
-                outcome: .ended,
-                source: entry.session.source,
-                details: detail
-            )
+            guard let matchedKey else { return nil }
+            return closeSession(forKey: matchedKey, at: sensorSignal.timestamp)
         }
+    }
+
+    private func closeSession(forKey matchedKey: SessionKey, at timestamp: Date) -> PermissionEvent? {
+        guard let entry = activeSessions.removeValue(forKey: matchedKey) else {
+            return nil
+        }
+
+        let duration = max(0, timestamp.timeIntervalSince(entry.session.startedAt))
+        let detail = entry.deviceName.map { "设备：\($0)" } ?? "传感器已关闭"
+        return PermissionEvent(
+            id: entry.eventID,
+            timestamp: entry.session.startedAt,
+            endTimestamp: timestamp,
+            durationSeconds: duration,
+            kind: .sensorSession,
+            category: entry.session.category,
+            rawService: entry.rawService,
+            appBundleID: entry.session.appBundleID,
+            appName: entry.session.appName,
+            appPath: entry.session.appPath,
+            pid: entry.session.pid,
+            isSystemProcess: entry.session.isSystemProcess,
+            outcome: .ended,
+            source: entry.session.source,
+            details: detail
+        )
     }
 
     /// Processes a parsed Unified Log signal (TCC checks, screen recording, location, camera attribution).

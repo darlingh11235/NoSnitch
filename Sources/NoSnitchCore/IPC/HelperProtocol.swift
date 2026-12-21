@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 public enum HelperConstants {
     public static let socketPath = "/var/run/com.nosnitch.helper.sock"
@@ -16,14 +17,18 @@ public enum HelperMessage: Codable, Sendable {
 
 /// Read-only Unix Domain Socket client that subscribes to the optional root LaunchDaemon helper.
 /// Gracefully degrades when the helper is not installed.
+/// Uses lock-protected fd shutdown in `stop()` so stopping while blocked in `read()` NEVER deadlocks.
 public final class HelperIPCClient: @unchecked Sendable {
+    private struct State {
+        var isRunning = false
+        var currentFD: Int32 = -1
+    }
+
     private let socketPath: String
     private let queue = DispatchQueue(label: "com.nosnitch.ipc.client", qos: .utility)
+    private let stateLock = OSAllocatedUnfairLock(initialState: State())
     private let onMessage: @Sendable (HelperMessage) -> Void
     private let onConnectionChange: @Sendable (Bool) -> Void
-
-    private var isRunning = false
-    private var currentFD: Int32 = -1
 
     public init(
         socketPath: String = HelperConstants.socketPath,
@@ -40,22 +45,35 @@ public final class HelperIPCClient: @unchecked Sendable {
     }
 
     public func start() {
+        let shouldStart = stateLock.withLock { state -> Bool in
+            guard !state.isRunning else { return false }
+            state.isRunning = true
+            return true
+        }
+        guard shouldStart else { return }
+
         queue.async { [weak self] in
-            guard let self, !self.isRunning else { return }
-            self.isRunning = true
-            self.connectLoop()
+            self?.connectLoop()
         }
     }
 
+    /// Lock-free of `queue` — immediately shuts down the active socket descriptor to unblock `Darwin.read()`
+    /// without ever calling `queue.sync` (preventing Quit deadlock when connected to the helper).
     public func stop() {
-        queue.sync { [weak self] in
-            guard let self else { return }
-            self.isRunning = false
-            if self.currentFD >= 0 {
-                close(self.currentFD)
-                self.currentFD = -1
-            }
+        let fdToClose = stateLock.withLock { state -> Int32 in
+            state.isRunning = false
+            let fd = state.currentFD
+            state.currentFD = -1
+            return fd
         }
+        if fdToClose >= 0 {
+            Darwin.shutdown(fdToClose, SHUT_RDWR)
+            Darwin.close(fdToClose)
+        }
+    }
+
+    private var isRunning: Bool {
+        stateLock.withLock { $0.isRunning }
     }
 
     private func connectLoop() {
@@ -90,16 +108,25 @@ public final class HelperIPCClient: @unchecked Sendable {
         }
 
         guard connectRC == 0 else {
-            close(fd)
+            Darwin.close(fd)
             onConnectionChange(false)
             scheduleReconnect(delay: 8.0)
             return
         }
 
-        currentFD = fd
+        let registered = stateLock.withLock { state -> Bool in
+            guard state.isRunning else { return false }
+            state.currentFD = fd
+            return true
+        }
+        guard registered else {
+            Darwin.close(fd)
+            return
+        }
+
         onConnectionChange(true)
 
-        // Read newline-delimited JSON messages until EOF/error
+        // Read newline-delimited JSON messages until EOF/error/shutdown
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var buffer = Data()
@@ -108,6 +135,9 @@ public final class HelperIPCClient: @unchecked Sendable {
 
         while isRunning {
             let n = Darwin.read(fd, &chunk, chunk.count)
+            if n < 0 && errno == EINTR {
+                continue
+            }
             if n <= 0 {
                 break
             }
@@ -119,12 +149,22 @@ public final class HelperIPCClient: @unchecked Sendable {
                     onMessage(msg)
                 }
             }
+            if buffer.count > 2_000_000 {
+                buffer.removeAll(keepingCapacity: false)
+            }
         }
 
-        if currentFD == fd {
-            close(fd)
-            currentFD = -1
+        let shouldCloseHere = stateLock.withLock { state -> Bool in
+            if state.currentFD == fd {
+                state.currentFD = -1
+                return true
+            }
+            return false
         }
+        if shouldCloseHere {
+            Darwin.close(fd)
+        }
+
         onConnectionChange(false)
         scheduleReconnect(delay: 5.0)
     }

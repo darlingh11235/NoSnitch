@@ -12,6 +12,7 @@ public struct SensorSignal: Sendable, Equatable {
     public let pid: Int32?
     public let bundleID: String?
     public let deviceName: String?
+    public let sessionToken: String?
     public let source: EventSource
     public let timestamp: Date
 
@@ -21,6 +22,7 @@ public struct SensorSignal: Sendable, Equatable {
         pid: Int32? = nil,
         bundleID: String? = nil,
         deviceName: String? = nil,
+        sessionToken: String? = nil,
         source: EventSource,
         timestamp: Date = Date()
     ) {
@@ -29,6 +31,7 @@ public struct SensorSignal: Sendable, Equatable {
         self.pid = pid
         self.bundleID = bundleID
         self.deviceName = deviceName
+        self.sessionToken = sessionToken
         self.source = source
         self.timestamp = timestamp
     }
@@ -70,8 +73,8 @@ public final class AudioSensorMonitor: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync { [weak self] in
-            guard let self, self.isStarted else { return }
+        queue.sync {
+            guard self.isStarted else { return }
             self.isStarted = false
             self.unregisterAllListeners()
         }
@@ -175,9 +178,10 @@ public final class AudioSensorMonitor: @unchecked Sendable {
                 onSignal(SensorSignal(
                     category: .microphone,
                     state: .stopped,
-                    pid: info.pid,
+                    pid: info.pid > 0 ? info.pid : nil,
                     bundleID: info.bundleID,
                     deviceName: nil,
+                    sessionToken: "coreaudio.proc.\(objID)",
                     source: .coreAudio
                 ))
             }
@@ -208,6 +212,9 @@ public final class AudioSensorMonitor: @unchecked Sendable {
         let wasActive = activeProcessMap[objID] != nil
 
         if isRunningInput && !wasActive {
+            // Exact process-level attribution supersedes any device-level fallback session
+            closeAllFallbackDevices()
+
             let pid = fetchProcessPID(objID)
             let bundleID = fetchProcessBundleID(objID)
             activeProcessMap[objID] = (pid: pid, bundleID: bundleID)
@@ -217,6 +224,7 @@ public final class AudioSensorMonitor: @unchecked Sendable {
                 pid: pid > 0 ? pid : nil,
                 bundleID: bundleID,
                 deviceName: activeInputDeviceName(),
+                sessionToken: "coreaudio.proc.\(objID)",
                 source: .coreAudio
             ))
         } else if !isRunningInput && wasActive {
@@ -227,16 +235,34 @@ public final class AudioSensorMonitor: @unchecked Sendable {
                     pid: info.pid > 0 ? info.pid : nil,
                     bundleID: info.bundleID,
                     deviceName: nil,
+                    sessionToken: "coreaudio.proc.\(objID)",
                     source: .coreAudio
                 ))
             }
         }
     }
 
-    // MARK: - Device-Level Fallback
+    private func closeAllFallbackDevices() {
+        guard !activeFallbackDevices.isEmpty else { return }
+        let stale = activeFallbackDevices
+        activeFallbackDevices.removeAll()
+        for devID in stale {
+            onSignal(SensorSignal(
+                category: .microphone,
+                state: .stopped,
+                deviceName: fetchDeviceName(devID),
+                sessionToken: "coreaudio.dev.\(devID)",
+                source: .coreAudio
+            ))
+        }
+    }
+
+    // MARK: - Device-Level Fallback (Input-Only Devices; Duplex Headsets Use ProcessObject API)
 
     private func refreshInputDevices() {
-        let inputDevices = Set(fetchAllAudioDevices().filter { hasInputChannels($0) })
+        // Exclude duplex I/O devices (AirPods, USB headsets) from DeviceIsRunningSomewhere fallback,
+        // because music/video output playback sets DeviceIsRunningSomewhere=1 even when the mic is off.
+        let inputDevices = Set(fetchAllAudioDevices().filter { hasInputChannels($0) && !hasOutputChannels($0) })
         let removed = observedInputDevices.subtracting(inputDevices)
         for devID in removed {
             if let block = deviceRunningListeners.removeValue(forKey: devID) {
@@ -252,6 +278,7 @@ public final class AudioSensorMonitor: @unchecked Sendable {
                     category: .microphone,
                     state: .stopped,
                     deviceName: fetchDeviceName(devID),
+                    sessionToken: "coreaudio.dev.\(devID)",
                     source: .coreAudio
                 ))
             }
@@ -285,6 +312,7 @@ public final class AudioSensorMonitor: @unchecked Sendable {
                     category: .microphone,
                     state: .started,
                     deviceName: fetchDeviceName(devID),
+                    sessionToken: "coreaudio.dev.\(devID)",
                     source: .coreAudio
                 ))
             }
@@ -294,6 +322,7 @@ public final class AudioSensorMonitor: @unchecked Sendable {
                     category: .microphone,
                     state: .stopped,
                     deviceName: fetchDeviceName(devID),
+                    sessionToken: "coreaudio.dev.\(devID)",
                     source: .coreAudio
                 ))
             }
@@ -378,9 +407,17 @@ public final class AudioSensorMonitor: @unchecked Sendable {
     }
 
     private func hasInputChannels(_ deviceID: AudioObjectID) -> Bool {
+        hasChannels(deviceID, scope: kAudioDevicePropertyScopeInput)
+    }
+
+    private func hasOutputChannels(_ deviceID: AudioObjectID) -> Bool {
+        hasChannels(deviceID, scope: kAudioDevicePropertyScopeOutput)
+    }
+
+    private func hasChannels(_ deviceID: AudioObjectID, scope: AudioObjectPropertyScope) -> Bool {
         var addr = AudioObjectPropertyAddress(
             mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: kAudioDevicePropertyScopeInput,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
         var size: UInt32 = 0

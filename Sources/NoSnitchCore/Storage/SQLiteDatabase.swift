@@ -33,6 +33,8 @@ public actor SQLiteDatabase {
     public nonisolated let path: String
     private let handle: SQLiteHandle
     private var db: OpaquePointer? { handle.pointer }
+    private var activeTCCSyncScopes: Set<TCCScope> = []
+    private var tccSyncWaiters: [TCCScope: [CheckedContinuation<Void, Never>]] = [:]
 
     public static func defaultDatabasePath() -> String {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -158,11 +160,11 @@ public actor SQLiteDatabase {
                     is_system_process, outcome, source, details, raw_event_count
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
-                    end_timestamp = excluded.end_timestamp,
-                    duration_seconds = excluded.duration_seconds,
-                    outcome = excluded.outcome,
-                    details = excluded.details,
-                    raw_event_count = excluded.raw_event_count;
+                    end_timestamp = CASE WHEN events.outcome = 'ended' AND excluded.outcome = 'active' THEN events.end_timestamp ELSE excluded.end_timestamp END,
+                    duration_seconds = CASE WHEN events.outcome = 'ended' AND excluded.outcome = 'active' THEN events.duration_seconds ELSE excluded.duration_seconds END,
+                    outcome = CASE WHEN events.outcome = 'ended' AND excluded.outcome = 'active' THEN events.outcome ELSE excluded.outcome END,
+                    details = CASE WHEN events.outcome = 'ended' AND excluded.outcome = 'active' THEN events.details ELSE excluded.details END,
+                    raw_event_count = MAX(events.raw_event_count, excluded.raw_event_count);
                 """
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
@@ -246,8 +248,12 @@ public actor SQLiteDatabase {
         }
         let search = filter.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !search.isEmpty {
-            clauses.append("(app_name LIKE ? OR app_bundle_id LIKE ? OR raw_service LIKE ? OR details LIKE ?)")
-            let pattern = "%\(search)%"
+            let escapedSearch = search
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "%", with: "\\%")
+                .replacingOccurrences(of: "_", with: "\\_")
+            clauses.append("(app_name LIKE ? ESCAPE '\\' OR app_bundle_id LIKE ? ESCAPE '\\' OR raw_service LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\')")
+            let pattern = "%\(escapedSearch)%"
             bindings.append(.text(pattern))
             bindings.append(.text(pattern))
             bindings.append(.text(pattern))
@@ -305,10 +311,31 @@ public actor SQLiteDatabase {
         let ts = date.timeIntervalSince1970
         sqlite3_bind_double(stmt, 1, ts)
         sqlite3_bind_double(stmt, 2, ts)
-        sqlite3_step(stmt)
+        let rc = sqlite3_step(stmt)
+        guard rc == SQLITE_DONE else {
+            throw DatabaseError.executeFailed(String(cString: sqlite3_errmsg(db)))
+        }
     }
 
-    // MARK: - TCC Snapshot Sync & Diff
+    // MARK: - TCC Snapshot Sync & Diff (Serialized Per Scope Against Actor Reentrancy)
+
+    private func acquireTCCSyncLock(for scope: TCCScope) async {
+        while activeTCCSyncScopes.contains(scope) {
+            await withCheckedContinuation { continuation in
+                tccSyncWaiters[scope, default: []].append(continuation)
+            }
+        }
+        activeTCCSyncScopes.insert(scope)
+    }
+
+    private func releaseTCCSyncLock(for scope: TCCScope) {
+        activeTCCSyncScopes.remove(scope)
+        if var queue = tccSyncWaiters[scope], !queue.isEmpty {
+            let next = queue.removeFirst()
+            tccSyncWaiters[scope] = queue
+            next.resume()
+        }
+    }
 
     public func syncTCCSnapshot(
         scope: TCCScope,
@@ -316,6 +343,9 @@ public actor SQLiteDatabase {
         source: EventSource,
         resolver: AppIdentityResolver = .shared
     ) async throws -> [PermissionEvent] {
+        await acquireTCCSyncLock(for: scope)
+        defer { releaseTCCSyncLock(for: scope) }
+
         guard let db else { return [] }
 
         let existing = try fetchTCCRecords(scope: scope)

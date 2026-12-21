@@ -1,11 +1,15 @@
 import Darwin
 import Foundation
 import NoSnitchCore
+import Security
 
 /// Minimal, read-only privileged helper daemon for No Snitch.
 /// Streams system-level TCC snapshots and unified log permission events over a local Unix socket.
 /// Accepts NO commands from clients (strictly one-way read-only telemetry).
 final class HelperServer: @unchecked Sendable {
+    private static let maxClients = 8
+    private static let allowedClientIdentifier = "com.nosnitch.app"
+
     private let socketPath: String
     private let startedAt = Date()
     private let ioQueue = DispatchQueue(label: "com.nosnitch.helper.io", qos: .utility)
@@ -27,8 +31,17 @@ final class HelperServer: @unchecked Sendable {
     func run() -> Never {
         signal(SIGPIPE, SIG_IGN)
 
-        guard setupListeningSocket() else {
-            fputs("[NoSnitchHelper] Failed to bind socket at \(socketPath)\n", stderr)
+        var bound = false
+        for attempt in 1...3 {
+            if setupListeningSocket() {
+                bound = true
+                break
+            }
+            fputs("[NoSnitchHelper] Failed to bind socket at \(socketPath) (attempt \(attempt)/3)\n", stderr)
+            sleep(1)
+        }
+        guard bound else {
+            fputs("[NoSnitchHelper] Giving up binding socket at \(socketPath)\n", stderr)
             exit(1)
         }
 
@@ -51,7 +64,7 @@ final class HelperServer: @unchecked Sendable {
         timer.schedule(deadline: .now() + 30, repeating: 30, leeway: .seconds(5))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            self.broadcast(self.currentStatusMessage())
+            self.broadcastLocked(self.currentStatusMessage())
         }
         heartbeatTimer = timer
         timer.resume()
@@ -78,18 +91,24 @@ final class HelperServer: @unchecked Sendable {
             }
         }
 
+        // Restrict socket creation mask before bind so there is no world-writable window
+        let prevMask = umask(0o007)
         let bindRC = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                 Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
+        umask(prevMask)
+
         guard bindRC == 0 else {
             close(fd)
             return false
         }
 
-        // Allow local user-space No Snitch app to connect (strictly read-only telemetry)
-        chmod(socketPath, 0o666)
+        // Restrict socket to root + active console user's primary group (0660); never 0666.
+        let targetGID = Self.activeConsoleOwner()?.gid ?? gid_t(20) // staff fallback
+        _ = chown(socketPath, 0, targetGID)
+        chmod(socketPath, 0o660)
 
         guard listen(fd, 8) == 0 else {
             close(fd)
@@ -109,22 +128,109 @@ final class HelperServer: @unchecked Sendable {
                 continue
             }
 
-            // Prevent SIGPIPE per-socket as an extra safeguard
+            // Authenticate peer UID + PID + code signature before admitting client
+            guard Self.isAuthorizedPeer(fd: clientFD) else {
+                fputs("[NoSnitchHelper] Rejected unauthorized socket client\n", stderr)
+                close(clientFD)
+                continue
+            }
+
+            // Prevent SIGPIPE and enforce non-blocking I/O so one slow/stalled client can NEVER stall ioQueue
             var noSigPipe: Int32 = 1
             setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            let flags = fcntl(clientFD, F_GETFL, 0)
+            if flags >= 0 {
+                _ = fcntl(clientFD, F_SETFL, flags | O_NONBLOCK)
+            }
 
             ioQueue.async { [weak self] in
                 guard let self else {
                     close(clientFD)
                     return
                 }
+                guard self.clients.count < Self.maxClients else {
+                    fputs("[NoSnitchHelper] Max client limit reached, closing connection\n", stderr)
+                    close(clientFD)
+                    return
+                }
                 self.clients.insert(clientFD)
                 self.send(self.currentStatusMessage(), to: clientFD)
-                if !self.latestSystemRecords.isEmpty {
+                if self.clients.contains(clientFD), !self.latestSystemRecords.isEmpty {
                     self.send(.systemTCCSnapshot(records: self.latestSystemRecords, timestamp: Date()), to: clientFD)
                 }
             }
         }
+    }
+
+    private static func activeConsoleOwner() -> (uid: uid_t, gid: gid_t)? {
+        var st = stat()
+        guard stat("/dev/console", &st) == 0 else { return nil }
+        return (st.st_uid, st.st_gid)
+    }
+
+    private static func isAuthorizedPeer(fd: Int32) -> Bool {
+        var peerUID: uid_t = 0
+        var peerGID: gid_t = 0
+        guard getpeereid(fd, &peerUID, &peerGID) == 0 else {
+            return false
+        }
+
+        // Only allow root or the active GUI console user
+        let consoleUID = activeConsoleOwner()?.uid
+        let uidAllowed = (peerUID == 0) || (consoleUID != nil && consoleUID != 0 && peerUID == consoleUID)
+        guard uidAllowed else { return false }
+
+        // Obtain peer PID via LOCAL_PEERPID and verify its code signature & signing identifier
+        var peerPID: pid_t = 0
+        var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0, peerPID > 0 else {
+            return false
+        }
+
+        var guestCode: SecCode?
+        let attrs = [kSecGuestAttributePid: NSNumber(value: peerPID)] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &guestCode) == errSecSuccess,
+              let guestCode
+        else { return false }
+
+        guard SecCodeCheckValidity(guestCode, [], nil) == errSecSuccess else {
+            return false
+        }
+
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(guestCode, [], &staticCode) == errSecSuccess,
+              let staticCode
+        else { return false }
+
+        var infoCF: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(staticCode, flags, &infoCF) == errSecSuccess,
+              let info = infoCF as? [String: Any],
+              let identifier = info[kSecCodeInfoIdentifier as String] as? String
+        else { return false }
+
+        guard identifier == allowedClientIdentifier else { return false }
+
+        // If helper itself has a Developer Team ID, require peer to carry the exact same Team ID
+        if let helperTeam = Self.selfTeamIdentifier(), !helperTeam.isEmpty {
+            let peerTeam = info[kSecCodeInfoTeamIdentifier as String] as? String
+            guard peerTeam == helperTeam else { return false }
+        }
+
+        return true
+    }
+
+    private static func selfTeamIdentifier() -> String? {
+        var selfCode: SecCode?
+        guard SecCodeCopySelf([], &selfCode) == errSecSuccess, let selfCode else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(selfCode, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var infoCF: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        guard SecCodeCopySigningInformation(staticCode, flags, &infoCF) == errSecSuccess,
+              let info = infoCF as? [String: Any]
+        else { return nil }
+        return info[kSecCodeInfoTeamIdentifier as String] as? String
     }
 
     private func handleSystemTCCResult(_ result: TCCReadResult) {
@@ -163,7 +269,7 @@ final class HelperServer: @unchecked Sendable {
 
         var deadClients: [Int32] = []
         for fd in clients {
-            if !writeAll(payload, to: fd) {
+            if !writeNonBlocking(payload, to: fd) {
                 deadClients.append(fd)
             }
         }
@@ -175,7 +281,7 @@ final class HelperServer: @unchecked Sendable {
 
     private func send(_ message: HelperMessage, to fd: Int32) {
         guard let payload = encode(message) else { return }
-        if !writeAll(payload, to: fd) {
+        if !writeNonBlocking(payload, to: fd) {
             clients.remove(fd)
             close(fd)
         }
@@ -189,17 +295,36 @@ final class HelperServer: @unchecked Sendable {
         return data
     }
 
-    private func writeAll(_ data: Data, to fd: Int32) -> Bool {
+    /// Non-blocking write with brief poll budget (50ms) so a full send buffer disconnects the stalled client
+    /// rather than blocking `ioQueue` indefinitely.
+    private func writeNonBlocking(_ data: Data, to fd: Int32) -> Bool {
         data.withUnsafeBytes { rawBuf in
             guard let base = rawBuf.baseAddress else { return true }
             var totalSent = 0
+            var stalledRetries = 0
             while totalSent < data.count {
                 let n = Darwin.write(fd, base.advanced(by: totalSent), data.count - totalSent)
-                if n <= 0 {
-                    if errno == EINTR { continue }
-                    return false
+                if n > 0 {
+                    totalSent += n
+                    stalledRetries = 0
+                    continue
                 }
-                totalSent += n
+                if n < 0 && errno == EINTR {
+                    continue
+                }
+                if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    stalledRetries += 1
+                    if stalledRetries > 2 {
+                        return false
+                    }
+                    var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                    let ready = Darwin.poll(&pfd, 1, 25)
+                    if ready <= 0 || (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) != 0 {
+                        return false
+                    }
+                    continue
+                }
+                return false
             }
             return true
         }

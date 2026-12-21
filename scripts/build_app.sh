@@ -101,7 +101,8 @@ cat > "${CONTENTS}/Info.plist" <<EOF
 EOF
 
 echo "==> Ad-hoc code signing for local Apple Silicon execution..."
-codesign --force --deep --sign - "${APP_BUNDLE}"
+codesign --force --identifier "com.nosnitch.helper" --sign - "${CONTENTS}/Helpers/NoSnitchHelper"
+codesign --force --identifier "${BUNDLE_ID}" --sign - "${APP_BUNDLE}"
 
 echo "==> Done! App bundle created at (${SDK_PATH}):"
 echo "    ${APP_BUNDLE}"

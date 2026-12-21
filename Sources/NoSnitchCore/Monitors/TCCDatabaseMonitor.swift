@@ -68,40 +68,56 @@ public struct TCCDatabaseReader: Sendable {
     }
 
     private static func readViaTemporaryCopy(path: String, scope: TCCScope) -> TCCReadResult {
-        let tmpDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nosnitch-tcc-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
-        } catch {
-            return .failed(error.localizedDescription)
-        }
-        defer { try? FileManager.default.removeItem(at: tmpDir) }
-
-        let dst = tmpDir.appendingPathComponent("TCC.db")
-        do {
-            try FileManager.default.copyItem(atPath: path, toPath: dst.path)
-            for suffix in ["-wal", "-shm"] {
-                let sidecar = path + suffix
-                if FileManager.default.fileExists(atPath: sidecar) {
-                    try? FileManager.default.copyItem(atPath: sidecar, toPath: dst.path + suffix)
-                }
+        // Retry once in case tccd checkpoints WAL mid-copy so we never accept a torn snapshot.
+        for attempt in 1...2 {
+            let tmpDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nosnitch-tcc-\(UUID().uuidString)", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+            } catch {
+                return .failed(error.localizedDescription)
             }
-        } catch {
-            return .permissionDenied
-        }
+            defer { try? FileManager.default.removeItem(at: tmpDir) }
 
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dst.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
-            if let db { sqlite3_close(db) }
-            return .failed("无法打开临时 TCC 快照")
+            let dst = tmpDir.appendingPathComponent("TCC.db")
+            do {
+                try FileManager.default.copyItem(atPath: path, toPath: dst.path)
+                for suffix in ["-wal", "-shm"] {
+                    let sidecar = path + suffix
+                    if FileManager.default.fileExists(atPath: sidecar) {
+                        try? FileManager.default.copyItem(atPath: sidecar, toPath: dst.path + suffix)
+                    }
+                }
+            } catch {
+                return .permissionDenied
+            }
+
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(dst.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+                if let db { sqlite3_close(db) }
+                if attempt == 2 { return .failed("无法打开临时 TCC 快照") }
+                usleep(50_000)
+                continue
+            }
+            defer { sqlite3_close(db) }
+
+            let result = queryRecords(db: db, scope: scope)
+            if case .success = result {
+                return result
+            }
+            if attempt == 2 {
+                return result
+            }
+            usleep(50_000)
         }
-        defer { sqlite3_close(db) }
-        return queryRecords(db: db, scope: scope)
+        return .failed("无法读取临时 TCC 快照")
     }
 
     private static func queryRecords(db: OpaquePointer, scope: TCCScope) -> TCCReadResult {
-        // Inspect columns to stay compatible across macOS versions
-        let columns = fetchTableColumns(db: db, table: "access")
+        // Inspect columns to stay compatible across macOS versions; abort if schema inspection fails (e.g. SQLITE_BUSY).
+        guard let columns = fetchTableColumns(db: db, table: "access"), !columns.isEmpty else {
+            return .failed("无法读取 TCC access 表结构: \(String(cString: sqlite3_errmsg(db)))")
+        }
         let hasAuthValue = columns.contains("auth_value")
         let hasAuthReason = columns.contains("auth_reason")
         let hasLastModified = columns.contains("last_modified")
@@ -120,7 +136,12 @@ public struct TCCDatabaseReader: Sendable {
         defer { sqlite3_finalize(stmt) }
 
         var records: [TCCRecord] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        var stepRC: Int32 = SQLITE_ROW
+        while true {
+            stepRC = sqlite3_step(stmt)
+            if stepRC != SQLITE_ROW {
+                break
+            }
             let service = sqlite3_column_text(stmt, 0).map { String(cString: $0) } ?? ""
             let client = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
             guard !service.isEmpty, !client.isEmpty else { continue }
@@ -154,21 +175,31 @@ public struct TCCDatabaseReader: Sendable {
                 indirectObjectIdentifier: indirect
             ))
         }
+
+        // CRITICAL: Only accept snapshot when SQLite reached SQLITE_DONE cleanly!
+        // A partial read interrupted by SQLITE_BUSY / I/O error would otherwise trigger false revocation alerts.
+        guard stepRC == SQLITE_DONE else {
+            return .failed("TCC.db 读取中断 (rc=\(stepRC)): \(String(cString: sqlite3_errmsg(db)))")
+        }
         return .success(records)
     }
 
-    private static func fetchTableColumns(db: OpaquePointer, table: String) -> Set<String> {
+    private static func fetchTableColumns(db: OpaquePointer, table: String) -> Set<String>? {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table));", -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            return []
+            return nil
         }
         defer { sqlite3_finalize(stmt) }
         var cols: Set<String> = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        var stepRC: Int32 = SQLITE_ROW
+        while true {
+            stepRC = sqlite3_step(stmt)
+            if stepRC != SQLITE_ROW { break }
             if let ptr = sqlite3_column_text(stmt, 1) {
                 cols.insert(String(cString: ptr))
             }
         }
+        guard stepRC == SQLITE_DONE else { return nil }
         return cols
     }
 }
@@ -215,8 +246,7 @@ public final class TCCDatabaseWatcher: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync { [weak self] in
-            guard let self else { return }
+        queue.sync {
             self.debounceWorkItem?.cancel()
             self.debounceWorkItem = nil
             self.periodicTimer?.cancel()

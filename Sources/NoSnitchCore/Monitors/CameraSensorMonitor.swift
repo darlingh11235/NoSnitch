@@ -30,8 +30,8 @@ public final class CameraSensorMonitor: @unchecked Sendable {
     }
 
     public func stop() {
-        queue.sync { [weak self] in
-            guard let self, self.isStarted else { return }
+        queue.sync {
+            guard self.isStarted else { return }
             self.isStarted = false
             self.unregisterAllListeners()
         }
@@ -97,6 +97,7 @@ public final class CameraSensorMonitor: @unchecked Sendable {
                     category: .camera,
                     state: .stopped,
                     deviceName: name,
+                    sessionToken: "cmio.dev.\(devID)",
                     source: .coreMediaIO
                 ))
             }
@@ -132,6 +133,7 @@ public final class CameraSensorMonitor: @unchecked Sendable {
                 category: .camera,
                 state: .started,
                 deviceName: name,
+                sessionToken: "cmio.dev.\(devID)",
                 source: .coreMediaIO
             ))
         } else if !running && wasActive {
@@ -140,6 +142,7 @@ public final class CameraSensorMonitor: @unchecked Sendable {
                 category: .camera,
                 state: .stopped,
                 deviceName: name,
+                sessionToken: "cmio.dev.\(devID)",
                 source: .coreMediaIO
             ))
         }

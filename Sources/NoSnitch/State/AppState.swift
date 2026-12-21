@@ -189,6 +189,7 @@ final class AppState {
     var helperInstalled: Bool = false
     var helperConnected: Bool = false
     var helperSystemTCCReadable: Bool = false
+    var isManagingHelper: Bool = false
     var unifiedLogRunning: Bool = false
     var unifiedLogError: String? = nil
     var totalEventCount: Int = 0
@@ -199,6 +200,13 @@ final class AppState {
     // Persisted Settings
     var settings: AppSettings = .default
 
+    private enum MonitorEvent: Sendable {
+        case sensor(SensorSignal)
+        case log(ParsedLogSignal, EventSource)
+        case tcc(TCCScope, TCCReadResult, EventSource)
+        case helper(HelperMessage)
+    }
+
     // Internals
     private var database: SQLiteDatabase?
     private let aggregator = SessionAggregator()
@@ -207,6 +215,9 @@ final class AppState {
     private var userTCCWatcher: TCCDatabaseWatcher?
     private var unifiedLogMonitor: UnifiedLogMonitor?
     private var helperClient: HelperIPCClient?
+    private var monitorContinuation: AsyncStream<MonitorEvent>.Continuation?
+    private var monitorConsumerTask: Task<Void, Never>?
+    private var periodicPruneTask: Task<Void, Never>?
     private var reloadTask: Task<Void, Never>?
     private var hasStarted = false
 
@@ -244,6 +255,7 @@ final class AppState {
                 _ = try? await db.pruneEvents(olderThanDays: await self?.settings.retentionDays ?? 90)
                 await self?.reloadAllData()
             }
+            startPeriodicRetentionPruning(db: db)
         } catch {
             statusBannerMessage = "数据库初始化失败：\(error.localizedDescription)"
         }
@@ -252,45 +264,77 @@ final class AppState {
     }
 
     func stopAll() {
+        periodicPruneTask?.cancel()
+        periodicPruneTask = nil
         audioMonitor?.stop()
         cameraMonitor?.stop()
         userTCCWatcher?.stop()
         unifiedLogMonitor?.stop()
         helperClient?.stop()
+        monitorContinuation?.finish()
+        monitorContinuation = nil
+        monitorConsumerTask?.cancel()
+        monitorConsumerTask = nil
     }
 
-    // MARK: - Monitors Wiring
+    private func startPeriodicRetentionPruning(db: SQLiteDatabase) {
+        periodicPruneTask?.cancel()
+        periodicPruneTask = Task.detached(priority: .utility) { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(86_400))
+                guard !Task.isCancelled, let self else { break }
+                let days = await self.settings.retentionDays
+                let removed = (try? await db.pruneEvents(olderThanDays: days)) ?? 0
+                if removed > 0 {
+                    await self.reloadTimeline()
+                }
+            }
+        }
+    }
+
+    // MARK: - Monitors Wiring (Strict FIFO AsyncStream Ordering)
 
     private func startMonitors() {
-        let audio = AudioSensorMonitor { [weak self] signal in
-            Task.detached(priority: .utility) {
-                await self?.handleSensorSignal(signal)
+        let (stream, continuation) = AsyncStream<MonitorEvent>.makeStream()
+        monitorContinuation = continuation
+
+        monitorConsumerTask = Task.detached(priority: .utility) { [weak self] in
+            for await item in stream {
+                guard !Task.isCancelled, let self else { break }
+                switch item {
+                case .sensor(let signal):
+                    await self.handleSensorSignal(signal)
+                case .log(let signal, let source):
+                    await self.handleLogSignal(signal, source: source)
+                case .tcc(let scope, let result, let source):
+                    await self.handleTCCReadResult(scope: scope, result: result, source: source)
+                case .helper(let message):
+                    await self.handleHelperMessage(message)
+                }
             }
+        }
+
+        let audio = AudioSensorMonitor { signal in
+            continuation.yield(.sensor(signal))
         }
         audioMonitor = audio
         audio.start()
 
-        let camera = CameraSensorMonitor { [weak self] signal in
-            Task.detached(priority: .utility) {
-                await self?.handleSensorSignal(signal)
-            }
+        let camera = CameraSensorMonitor { signal in
+            continuation.yield(.sensor(signal))
         }
         cameraMonitor = camera
         camera.start()
 
-        let tccWatcher = TCCDatabaseWatcher(scope: .user) { [weak self] scope, result in
-            Task.detached(priority: .utility) {
-                await self?.handleTCCReadResult(scope: scope, result: result, source: .tccDatabase)
-            }
+        let tccWatcher = TCCDatabaseWatcher(scope: .user) { scope, result in
+            continuation.yield(.tcc(scope, result, .tccDatabase))
         }
         userTCCWatcher = tccWatcher
         tccWatcher.start()
 
         let logMonitor = UnifiedLogMonitor(
-            onSignal: { [weak self] signal in
-                Task.detached(priority: .utility) {
-                    await self?.handleLogSignal(signal, source: .unifiedLog)
-                }
+            onSignal: { signal in
+                continuation.yield(.log(signal, .unifiedLog))
             },
             onStatusChange: { [weak self] running, err in
                 Task { @MainActor in
@@ -303,16 +347,19 @@ final class AppState {
         logMonitor.start()
 
         let client = HelperIPCClient(
-            onMessage: { [weak self] message in
-                Task.detached(priority: .utility) {
-                    await self?.handleHelperMessage(message)
-                }
+            onMessage: { message in
+                continuation.yield(.helper(message))
             },
             onConnectionChange: { [weak self] connected in
                 Task { @MainActor in
-                    self?.helperConnected = connected
-                    if !connected {
-                        self?.helperSystemTCCReadable = false
+                    guard let self else { return }
+                    self.helperConnected = connected
+                    if connected {
+                        // Stop redundant user-space `log stream` while root helper streams global logs
+                        self.unifiedLogMonitor?.stop()
+                    } else {
+                        self.helperSystemTCCReadable = false
+                        self.unifiedLogMonitor?.start()
                     }
                 }
             }
@@ -788,26 +835,37 @@ final class AppState {
     }
 
     func installHelper() {
-        let result = SystemIntegrationService.shared.installPrivilegedHelper()
-        switch result {
-        case .success(let msg):
-            statusBannerMessage = msg
-            refreshSystemDiagnostics()
-        case .failure(let err):
-            statusBannerMessage = "安装失败：\(err.localizedDescription)"
+        guard !isManagingHelper else { return }
+        isManagingHelper = true
+        Task {
+            let result = await SystemIntegrationService.shared.installPrivilegedHelper()
+            self.isManagingHelper = false
+            switch result {
+            case .success(let msg):
+                self.statusBannerMessage = msg
+                self.refreshSystemDiagnostics()
+            case .failure(let err):
+                self.statusBannerMessage = "安装失败：\(err.localizedDescription)"
+            }
         }
     }
 
     func uninstallHelper() {
-        let result = SystemIntegrationService.shared.uninstallPrivilegedHelper()
-        switch result {
-        case .success(let msg):
-            statusBannerMessage = msg
-            helperConnected = false
-            helperSystemTCCReadable = false
-            refreshSystemDiagnostics()
-        case .failure(let err):
-            statusBannerMessage = "卸载失败：\(err.localizedDescription)"
+        guard !isManagingHelper else { return }
+        isManagingHelper = true
+        Task {
+            let result = await SystemIntegrationService.shared.uninstallPrivilegedHelper()
+            self.isManagingHelper = false
+            switch result {
+            case .success(let msg):
+                self.statusBannerMessage = msg
+                self.helperConnected = false
+                self.helperSystemTCCReadable = false
+                self.unifiedLogMonitor?.start()
+                self.refreshSystemDiagnostics()
+            case .failure(let err):
+                self.statusBannerMessage = "卸载失败：\(err.localizedDescription)"
+            }
         }
     }
 
@@ -820,20 +878,32 @@ final class AppState {
         panel.allowedContentTypes = format == .csv ? [.commaSeparatedText] : [.json]
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let eventsToExport = timelineEvents
+        guard let db = database else {
+            statusBannerMessage = "导出失败：数据库尚未初始化"
+            return
+        }
 
-        do {
-            switch format {
-            case .csv:
-                let csv = ExportService.exportCSV(events: eventsToExport)
-                try csv.write(to: url, atomically: true, encoding: .utf8)
-            case .json:
-                let data = try ExportService.exportJSON(events: eventsToExport)
-                try data.write(to: url, options: .atomic)
+        let exportFilter = EventQueryFilter(
+            includeSystemProcesses: showSystemProcesses,
+            includeRawTCCAccess: showRawEvents,
+            limit: 100_000
+        )
+
+        Task {
+            do {
+                let eventsToExport = try await db.queryEvents(filter: exportFilter)
+                switch format {
+                case .csv:
+                    let csv = ExportService.exportCSV(events: eventsToExport)
+                    try csv.write(to: url, atomically: true, encoding: .utf8)
+                case .json:
+                    let data = try ExportService.exportJSON(events: eventsToExport)
+                    try data.write(to: url, options: .atomic)
+                }
+                self.statusBannerMessage = "已导出完整审计记录（共 \(eventsToExport.count) 条）到 \(url.lastPathComponent)"
+            } catch {
+                self.statusBannerMessage = "导出失败：\(error.localizedDescription)"
             }
-            statusBannerMessage = "已导出 \(eventsToExport.count) 条记录到 \(url.lastPathComponent)"
-        } catch {
-            statusBannerMessage = "导出失败：\(error.localizedDescription)"
         }
     }
 

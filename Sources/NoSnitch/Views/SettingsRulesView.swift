@@ -140,17 +140,19 @@ struct SettingsRulesView: View {
                     Spacer(minLength: 12)
 
                     if appState.helperInstalled {
-                        Button("卸载助手", role: .destructive) {
+                        Button(appState.isManagingHelper ? "正在卸载…" : "卸载助手", role: .destructive) {
                             appState.uninstallHelper()
                         }
                         .controlSize(.small)
                         .buttonStyle(.glass)
+                        .disabled(appState.isManagingHelper)
                     } else {
-                        Button("一键安装助手") {
+                        Button(appState.isManagingHelper ? "等待授权…" : "一键安装助手") {
                             appState.installHelper()
                         }
                         .controlSize(.small)
                         .buttonStyle(.glass)
+                        .disabled(appState.isManagingHelper)
                     }
                 }
                 .padding(12)

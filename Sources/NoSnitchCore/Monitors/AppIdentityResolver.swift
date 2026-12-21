@@ -1,6 +1,8 @@
 import AppKit
 import Darwin
 import Foundation
+import os
+import Security
 
 public struct ResolvedAppIdentity: Sendable, Equatable {
     public let bundleID: String
@@ -119,12 +121,41 @@ public actor AppIdentityResolver {
         return identity
     }
 
-    public nonisolated static func classifyAsSystem(bundleID: String, path: String?) -> Bool {
-        let lowerID = bundleID.lowercased()
-        if lowerID.hasPrefix("com.apple.") || lowerID == "apple" {
-            return true
+    private static let appleSignCache = OSAllocatedUnfairLock<[String: Bool]>(initialState: [:])
+    private nonisolated(unsafe) static let applePlatformRequirement: SecRequirement? = {
+        var req: SecRequirement?
+        guard SecRequirementCreateWithString("anchor apple" as CFString, [], &req) == errSecSuccess else {
+            return nil
         }
-        if let path {
+        return req
+    }()
+
+    /// Verifies cryptographic Apple platform signature (`anchor apple`) for an on-disk binary or app bundle.
+    /// Defeats third-party apps that spoof `CFBundleIdentifier = com.apple.*` to evade default audit views/alerts.
+    public nonisolated static func isApplePlatformSigned(path: String) -> Bool {
+        if let cached = appleSignCache.withLock({ $0[path] }) {
+            return cached
+        }
+        let url = URL(fileURLWithPath: path)
+        var staticCode: SecStaticCode?
+        var verified = false
+        if let req = applePlatformRequirement,
+           SecStaticCodeCreateWithPath(url as CFURL, [], &staticCode) == errSecSuccess,
+           let staticCode
+        {
+            verified = (SecStaticCodeCheckValidity(staticCode, [], req) == errSecSuccess)
+        }
+        let result = verified
+        appleSignCache.withLock { cache in
+            if cache.count > 512 { cache.removeAll(keepingCapacity: true) }
+            cache[path] = result
+        }
+        return result
+    }
+
+    public nonisolated static func classifyAsSystem(bundleID: String, path: String?) -> Bool {
+        // 1. SIP-protected system locations are unconditionally trusted Apple system components
+        if let path, !path.isEmpty {
             if path.hasPrefix("/System/")
                 || path.hasPrefix("/usr/libexec/")
                 || path.hasPrefix("/usr/sbin/")
@@ -133,7 +164,18 @@ public actor AppIdentityResolver {
             {
                 return true
             }
+            // 2. Any binary/bundle outside SIP paths MUST pass cryptographic `anchor apple` verification.
+            // A third-party app named `com.apple.*` in /Applications or /tmp will return false here!
+            return isApplePlatformSigned(path: path)
         }
+
+        // 3. No path provided (e.g., virtual TCC identifier): if installed on disk, verify its signature!
+        let lowerID = bundleID.lowercased()
+        if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            return classifyAsSystem(bundleID: bundleID, path: appURL.path)
+        }
+
+        // 4. Fallback only for well-known unbundled Apple system daemons or unresolvable com.apple.* virtual IDs
         let knownSystemDaemons: Set<String> = [
             "tccd", "locationd", "coreaudiod", "avconferenced", "controlcenter",
             "windowserver", "screencaptureui", "replayd", "cameracaptured",
@@ -141,6 +183,9 @@ public actor AppIdentityResolver {
             "spotlight", "mds", "mds_stores", "finder", "dock", "loginwindow",
         ]
         if knownSystemDaemons.contains(lowerID) {
+            return true
+        }
+        if lowerID.hasPrefix("com.apple.") || lowerID == "apple" {
             return true
         }
         return false
