@@ -251,10 +251,10 @@ private struct PreRenderedCausticLayerView: NSViewRepresentable {
             ctx.drawRadialGradient(
                 grad,
                 startCenter: center,
-                startRadius: 4,
+                startRadius: 0,
                 endCenter: center,
                 endRadius: radius,
-                options: []
+                options: [.drawsBeforeStartLocation]
             )
         }
 
