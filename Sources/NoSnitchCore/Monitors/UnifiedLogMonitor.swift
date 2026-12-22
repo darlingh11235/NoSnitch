@@ -336,7 +336,7 @@ public struct UnifiedLogParser: Sendable {
     }
 
     static func isSIPProtectedPath(_ path: String?) -> Bool {
-        guard let path else { return false }
+        guard let path, !path.hasPrefix("/System/Volumes/Data/") else { return false }
         return path.hasPrefix("/System/")
             || path.hasPrefix("/usr/libexec/")
             || path.hasPrefix("/usr/sbin/")
@@ -374,11 +374,13 @@ public struct UnifiedLogParser: Sendable {
             || subsystem == "com.apple.SkyLight"
             || imagePath == "/usr/libexec/replayd"
         {
-            // ScreenCaptureKit runs in-process for some logs, while SkyLight/replayd are SIP-protected daemons
-            if subsystem != "com.apple.screencapturekit" && !isSIPProtectedPath(imagePath) {
+            // ScreenCaptureKit also logs from inside the capturing app, so those entries can't be rejected.
+            // Any process can write them, so they may only ever describe the process that emitted them.
+            let isTrusted = isSIPProtectedPath(imagePath)
+            if subsystem != "com.apple.screencapturekit" && !isTrusted {
                 return nil
             }
-            return parseScreenCaptureMessage(message, entry: entry, timestamp: ts)
+            return parseScreenCaptureMessage(message, entry: entry, timestamp: ts, trustMessageAttribution: isTrusted)
         }
         if subsystem == "com.apple.controlcenter" {
             guard imagePath?.hasPrefix("/System/Library/CoreServices/ControlCenter.app/") == true else { return nil }
@@ -509,7 +511,8 @@ public struct UnifiedLogParser: Sendable {
     private static func parseScreenCaptureMessage(
         _ message: String,
         entry: RawLogEntry,
-        timestamp: Date
+        timestamp: Date,
+        trustMessageAttribution: Bool
     ) -> ParsedLogSignal? {
         let lower = message.lowercased()
         let isCaptureRelated = lower.contains("screencapture")
@@ -524,8 +527,10 @@ public struct UnifiedLogParser: Sendable {
         let isStart = matches(in: lower, pattern: #"\b(start|started|starting|begin|began|created\s+stream|active)\b"#)
         guard isStart || isStop else { return nil }
 
-        let bundleID = extractBundleID(from: message)
-        let pid = extractPID(from: message) ?? entry.processID
+        // Untrusted emitters can't name another app: identity comes from the log system, not the text.
+        let bundleID = trustMessageAttribution ? extractBundleID(from: message) : nil
+        let pid = trustMessageAttribution ? (extractPID(from: message) ?? entry.processID) : entry.processID
+        let path = (trustMessageAttribution ? extractPath(from: message) : nil) ?? entry.processImagePath
         guard bundleID != nil || (pid != nil && pid != 0) else { return nil }
 
         return ParsedLogSignal(
@@ -535,7 +540,7 @@ public struct UnifiedLogParser: Sendable {
             rawService: "kTCCServiceScreenCapture",
             bundleID: bundleID,
             pid: pid,
-            processPath: extractPath(from: message) ?? entry.processImagePath,
+            processPath: path,
             outcome: isStop ? .ended : .active,
             details: String(message.prefix(220))
         )

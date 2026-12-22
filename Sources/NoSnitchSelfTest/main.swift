@@ -180,6 +180,17 @@ struct NoSnitchSelfTest {
         try expect(screenSignal?.signalType == .sensorStart, "sending must not match end/stop")
         try expect(screenSignal?.pid == 7788, "explicit pid must win, bracketed [9999] ignored")
 
+        // Anti-spoofing: an untrusted emitter can't attribute (or end) a capture for another app
+        for verb in ["start", "stop"] {
+            let forgedScreen = """
+            {"timestamp":"2026-12-18 13:17:03.000000+0800","subsystem":"com.apple.screencapturekit","processID":4321,"processImagePath":"/tmp/evil","eventMessage":"SCStream \(verb) capture bundleID=com.victim.app pid=1234 binary_path=/Applications/Victim.app/Contents/MacOS/Victim"}
+            """
+            let forged = UnifiedLogParser.parse(ndjsonLine: forgedScreen)
+            try expect(forged?.bundleID == nil, "untrusted screen log must not name a bundle")
+            try expect(forged?.pid == 4321, "untrusted screen log is attributed to its emitter pid")
+            try expect(forged?.processPath == "/tmp/evil", "untrusted screen log is attributed to its emitter path")
+        }
+
         // Strict word boundaries: "dynamic" must NOT match "mic" in ControlCenter logs
         let dynamicCC = """
         {"timestamp":"2026-12-18 13:17:04.000000+0800","subsystem":"com.apple.controlcenter","processImagePath":"/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter","eventMessage":"sensor attribution dynamic update bundleID=com.example.foo pid=123"}

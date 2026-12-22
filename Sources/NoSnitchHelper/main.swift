@@ -91,8 +91,8 @@ final class HelperServer: @unchecked Sendable {
             }
         }
 
-        // Restrict socket creation mask before bind so there is no world-writable window
-        let prevMask = umask(0o007)
+        // Keep the socket closed to others until listen() is ready below.
+        let prevMask = umask(0o177)
         let bindRC = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                 Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -105,10 +105,10 @@ final class HelperServer: @unchecked Sendable {
             return false
         }
 
-        // Restrict socket to root + active console user's primary group (0660); never 0666.
-        let targetGID = Self.activeConsoleOwner()?.gid ?? gid_t(20) // staff fallback
-        _ = chown(socketPath, 0, targetGID)
-        chmod(socketPath, 0o660)
+        // World-connectable on purpose: the daemon starts at boot, before anyone has logged in, so the
+        // file mode cannot name the future console user. Access control is enforced per connection by
+        // `isAuthorizedPeer` (uid, then code signature).
+        chmod(socketPath, 0o666)
 
         guard listen(fd, 8) == 0 else {
             close(fd)
